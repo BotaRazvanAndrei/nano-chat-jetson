@@ -30,7 +30,7 @@ third-party carrier board gets the right tier too. The models in each tier are l
 
 | JetPack | L4T | Ubuntu | CUDA | Python | What the setup does |
 |---|---|---|---|---|---|
-| 4.6.x | R32.7 | 18.04 | 10.2 | 3.6 | Builds llama.cpp for the CPU. CUDA 10.2 is too old for current llama.cpp, and text generation is limited by memory speed anyway. |
+| 4.6.x | R32.7 | 18.04 | 10.2 | 3.6 | Builds llama.cpp for the CPU. CUDA 10.2 is too old for stock llama.cpp, and text generation is limited by memory speed anyway. A patched CUDA build (experimental, not published yet) lets the GPU read prompts; the setup uses it when it is installed. |
 | 5.1.x | R35 | 20.04 | 11.4 | 3.8 | Builds llama.cpp with CUDA for the board's GPU; if that build fails, it builds for the CPU instead and tells you. |
 | 6.x | R36 | 22.04 | 12.2 / 12.6 | 3.10 | Same as 5.1.x. |
 

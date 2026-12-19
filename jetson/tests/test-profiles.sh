@@ -171,6 +171,42 @@ vars orin-nano-8gb NC_SIM_LLAMA_BUILD=cuda
 expect "orin cuda" GPU_LAYERS_EFFECTIVE 999
 vars orin-nano-8gb NC_SIM_LLAMA_BUILD=cuda GPU_LAYERS=20
 expect "GPU_LAYERS override" GPU_LAYERS_EFFECTIVE 20
+# A CUDA build on JetPack 4 (gpu-nano patches): the GPU only reads prompts, of two models
+NANO_ARGS="--host 127.0.0.1 --port 8080 --models-dir /home/u/models --models-max 1 --ctx-size 4096 --parallel 1 --threads 4 --cache-ram 0 --reasoning off --reasoning-budget 0 --image-max-tokens 384 --no-ui"
+vars nano-2gb NC_SIM_HOME=/home/u NC_SIM_LLAMA_BUILD=cuda
+expect "nano-2gb cuda" GPU_MODE read
+expect "nano-2gb cuda" GPU_LAYERS_EFFECTIVE 0
+expect "nano-2gb cuda" GPU_READ_MODELS "lfm2.5-vl-450m qwen3.5-0.8b"
+expect "nano-2gb cuda" LLAMA_ARGS "$NANO_ARGS --models-preset /usr/local/share/nano-chat/models-preset.ini"
+expect "nano-2gb cuda" LLAMA_ENVIRONMENT "Environment=GGML_CUDA_NO_PINNED=1"
+env NC_CONF="$TMP/none.conf" NC_SIM=nano-2gb NC_SIM_HOME=/home/u NC_SIM_USER=u NC_SIM_LLAMA_BUILD=cuda \
+    bash "$JET/05-services.sh" --dry-run >"$TMP/units" 2>&1
+grep -qx 'Environment=GGML_CUDA_NO_PINNED=1' "$TMP/units" && pass || fail "nano-2gb cuda: no GGML_CUDA_NO_PINNED in the unit"
+grep -qx "ExecStart=/usr/local/bin/llama-server $NANO_ARGS --models-preset /usr/local/share/nano-chat/models-preset.ini" "$TMP/units" \
+    && pass || fail "nano-2gb cuda: ExecStart"
+want_preset="[*]|device = none||[lfm2.5-vl-450m]|device = CUDA0|n-gpu-layers = 0|no-host = 1|load-mode = mmap||[qwen3.5-0.8b]|device = CUDA0|n-gpu-layers = 0|no-host = 1|load-mode = mmap"
+got_preset="$(sed -n '/models-preset.ini (GPU_LAYERS=read)/,$p' "$TMP/units" | grep -v '^=====\|^#' | tr '\n' '|' | sed 's/|$//')"
+[ "$got_preset" = "$want_preset" ] && pass || fail "nano-2gb cuda: preset is '$got_preset'"
+# ... and the CPU build has neither
+env NC_CONF="$TMP/none.conf" NC_SIM=nano-2gb NC_SIM_HOME=/home/u NC_SIM_USER=u NC_SIM_LLAMA_BUILD=cpu \
+    bash "$JET/05-services.sh" --dry-run >"$TMP/units" 2>&1
+grep -q '^Environment=GGML_CUDA\|models-preset' "$TMP/units" && fail "nano-2gb cpu: GPU settings in the units" || pass
+vars nano-2gb NC_SIM_LLAMA_BUILD=cuda GPU_READ_MODELS="qwen3.5-2b-text no-such-model"
+expect "GPU_READ_MODELS override" GPU_READ_MODELS qwen3.5-2b-text
+grep -q "no-such-model" "$TMP/err" && pass || fail "GPU_READ_MODELS: no warning for a model not in MODELS"
+vars nano-2gb NC_SIM_LLAMA_BUILD=cpu GPU_LAYERS=read
+expect "GPU_LAYERS=read on a CPU build" GPU_MODE off
+grep -q "needs a CUDA build" "$TMP/err" && pass || fail "GPU_LAYERS=read on a CPU build: no warning"
+vars nano-2gb NC_SIM_LLAMA_BUILD=cuda GPU_LAYERS=0
+expect "GPU_LAYERS=0 on a CUDA build" GPU_MODE off
+# elsewhere a CUDA build still offloads every layer, unless asked to read only
+vars orin-nano-4gb NC_SIM_LLAMA_BUILD=cuda
+expect "orin 4gb cuda" GPU_MODE layers
+expect "orin 4gb cuda" GPU_LAYERS_EFFECTIVE 999
+vars orin-nano-8gb NC_SIM_LLAMA_BUILD=cuda GPU_LAYERS=read
+expect "orin GPU_LAYERS=read" GPU_MODE read
+expect "orin GPU_LAYERS=read" GPU_READ_MODELS "qwen3.5-0.8b lfm2.5-vl-450m qwen3.5-2b-text lfm2.5-vl-1.6b qwen3.5-4b"
+case "$(get LLAMA_ARGS)" in *--n-gpu-layers*) fail "orin GPU_LAYERS=read: --n-gpu-layers" ;; *) pass ;; esac
 # JetPack 6 without the CUDA toolkit: CPU build
 vars orin-nano-8gb NC_SIM_CUDA=none
 expect "JetPack 6 without nvcc" BUILD cpu
@@ -209,7 +245,7 @@ expect "env beats config file" PROFILE 16gb
 for bad in "CTX_SIZE=abc" "MODELS=no-such-model" "PROFILE=3gb" "BUILD=gpu" "DISABLE_DESKTOP=yes" \
            "POWER_MODE=fast" "MODELS_DIR=models" "GGML_NATIVE=on" "NETWATCH=yes" "MEMGUARD=1" \
            "WATCHDOG_SEC=3" "MEMGUARD_SEC=1" "MEMGUARD_MIN_MB=lots" "NETWATCH_TARGET=a b" \
-           "NETWATCH_REBOOT_AFTER=-1" "JOURNAL_MAX_MB=8"; do
+           "NETWATCH_REBOOT_AFTER=-1" "JOURNAL_MAX_MB=8" "GPU_LAYERS=gpu" "GPU_LAYERS=-1"; do
     if env NC_CONF="$TMP/none.conf" NC_SIM=nano-2gb "$bad" bash "$JET/profile.sh" --vars >/dev/null 2>"$TMP/err"; then
         fail "$bad was accepted"
     elif grep -q ERROR "$TMP/err"; then

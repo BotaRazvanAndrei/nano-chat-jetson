@@ -13,7 +13,7 @@ NC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Every setting that nano-chat.conf or the environment can set. See nano-chat.conf.example.
 NC_KEYS="PROFILE BUILD MODELS DEFAULT_MODEL COMPACT_MODEL CTX_SIZE THREADS GPU_LAYERS
-CACHE_RAM IMAGE_MAX_TOKENS MODELS_MAX LLAMA_PORT NANO_PORT MODELS_DIR DISABLE_DESKTOP
+GPU_READ_MODELS CACHE_RAM IMAGE_MAX_TOKENS MODELS_MAX LLAMA_PORT NANO_PORT MODELS_DIR DISABLE_DESKTOP
 TRIM_SERVICES POWER_MODE SWAP_GB ZRAM WIFI_POWERSAVE JOBS GGML_NATIVE LOWMEM CUDA_ARCH
 EXTRA_LLAMA_ARGS WATCHDOG_SEC PANIC_REBOOT_SEC MEMGUARD MEMGUARD_MIN_MB MEMGUARD_SEC
 MEMGUARD_REBOOT_AFTER NETWATCH NETWATCH_TARGET NETWATCH_RESTART_AFTER NETWATCH_REBOOT_AFTER
@@ -21,6 +21,9 @@ NETWATCH_APP_AFTER JOURNAL_MAX_MB"
 
 # Where 03-build-llama.sh records which llama-server it installed ("cpu" or "cuda ...").
 LLAMA_BUILD_STAMP="/usr/local/share/nano-chat/llama-build"
+
+# Per-model llama-server settings for GPU_LAYERS=read (05-services.sh writes it).
+LLAMA_PRESET_FILE="/usr/local/share/nano-chat/models-preset.ini"
 
 # ---------------------------------------------------------------------------
 # Model catalog. One line per file:
@@ -406,7 +409,7 @@ nc_model_bytes() {
 # ---------------------------------------------------------------------------
 nc_apply_profile() {
     local base="qwen3.5-0.8b lfm2.5-vl-450m qwen3.5-2b-text"
-    local d_models d_default d_compact d_ctx d_img d_cache d_desktop d_swap d_jobs d_lowmem d_threads
+    local d_models d_default d_compact d_ctx d_img d_cache d_desktop d_swap d_jobs d_lowmem d_threads d_gpu_read
 
     PROFILE="${PROFILE:-auto}"
     PROFILE_REASON="set in the config"
@@ -434,6 +437,12 @@ nc_apply_profile() {
         *) die "PROFILE must be auto, 2gb, 4gb, 8gb, 16gb or 32gb, got '$PROFILE'." ;;
     esac
     [ "$d_jobs" -le "$BOARD_CPUS" ] || d_jobs="$BOARD_CPUS"
+    # GPU_LAYERS=read: the models whose prompts the GPU reads. On the Nano 2GB the GPU code
+    # adds ~0.5 GB per model process: tested with these two; the 2B does not fit next to it.
+    case "$PROFILE" in
+        2gb|4gb) d_gpu_read="lfm2.5-vl-450m qwen3.5-0.8b" ;;
+        *)       d_gpu_read="$d_models" ;;
+    esac
 
     # Build: CPU on JetPack 4 (CUDA 10.2 is too old for current llama.cpp), CUDA on
     # JetPack 5/6 when nvcc is there (with an automatic CPU fallback in 03-build-llama.sh).
@@ -467,6 +476,7 @@ nc_apply_profile() {
     : "${CTX_SIZE:=$d_ctx}"
     : "${THREADS:=$d_threads}"
     : "${GPU_LAYERS:=auto}"
+    : "${GPU_READ_MODELS:=$d_gpu_read}"
     : "${CACHE_RAM:=$d_cache}"
     : "${IMAGE_MAX_TOKENS:=$d_img}"
     : "${MODELS_MAX:=1}"
@@ -517,7 +527,10 @@ nc_apply_profile() {
     _nc_bool DISABLE_DESKTOP "$DISABLE_DESKTOP"
     _nc_bool TRIM_SERVICES "$TRIM_SERVICES"
     _nc_bool LOWMEM "$LOWMEM"
-    [ "$GPU_LAYERS" = auto ] || _nc_int GPU_LAYERS "$GPU_LAYERS"
+    case "$GPU_LAYERS" in
+        auto|read) : ;;
+        ''|*[!0-9]*) die "GPU_LAYERS must be auto, read or a number of layers, got '$GPU_LAYERS'." ;;
+    esac
     case "$POWER_MODE" in max|keep) : ;; *) _nc_int POWER_MODE "$POWER_MODE" ;; esac
     case "$GGML_NATIVE" in ON|OFF) : ;; *) die "GGML_NATIVE must be ON or OFF, got '$GGML_NATIVE'." ;; esac
     [ "$THREADS" -ge 1 ] || die "THREADS must be at least 1."
@@ -580,14 +593,46 @@ nc_resolve() {
     LLAMA_HOST="127.0.0.1"
     LLAMA_URL="http://${LLAMA_HOST}:${LLAMA_PORT}"
 
-    # GPU layers: all of them when the installed llama-server is a CUDA build.
+    # GPU use (GPU_MODE off | layers | read). With a CUDA build, GPU_LAYERS=auto puts all
+    # layers on the GPU, except on JetPack 4: there the GPU only reads the prompts ("read")
+    # and the weights stay in CPU RAM. The Nano's GPU shares its 2 GB with the CPU, so a
+    # model on the GPU would not fit, while reading prompts is where a chat waits longest.
     LLAMA_BUILD_KIND="$(nc_llama_build_kind)"
-    if [ "$GPU_LAYERS" = auto ]; then
-        kind="$LLAMA_BUILD_KIND"
-        if [ "$kind" = none ]; then kind="$BUILD"; fi    # nothing built yet: what 03 will build
-        if [ "$kind" = cuda ]; then GPU_LAYERS_EFFECTIVE=999; else GPU_LAYERS_EFFECTIVE=0; fi
-    else
-        GPU_LAYERS_EFFECTIVE="$GPU_LAYERS"
+    kind="$LLAMA_BUILD_KIND"
+    if [ "$kind" = none ]; then kind="$BUILD"; fi    # nothing built yet: what 03 will build
+    GPU_MODE=off
+    GPU_LAYERS_EFFECTIVE=0
+    case "$GPU_LAYERS" in
+        auto)
+            if [ "$kind" = cuda ]; then
+                if [ "$JETPACK" = 4 ]; then
+                    GPU_MODE=read
+                else
+                    GPU_MODE=layers
+                    GPU_LAYERS_EFFECTIVE=999
+                fi
+            fi ;;
+        read)
+            if [ "$kind" = cuda ]; then
+                GPU_MODE=read
+            else
+                warn "GPU_LAYERS=read needs a CUDA build of llama-server (this one: $kind): CPU only."
+            fi ;;
+        *)
+            GPU_LAYERS_EFFECTIVE="$GPU_LAYERS"
+            [ "$GPU_LAYERS_EFFECTIVE" -eq 0 ] || GPU_MODE=layers ;;
+    esac
+    # The models whose prompts the GPU reads (GPU_MODE=read): GPU_READ_MODELS that are in MODELS.
+    GPU_READ_NAMES=()
+    if [ "$GPU_MODE" = read ]; then
+        # shellcheck disable=SC2086
+        for name in $GPU_READ_MODELS; do
+            if _nc_in_list "$name" "${MODEL_NAMES[*]}"; then
+                GPU_READ_NAMES+=("$name")
+            else
+                warn "GPU_READ_MODELS: '$name' is not in MODELS; ignored."
+            fi
+        done
     fi
 
     # llama-server router settings (docs/MODELS.md "Settings"), checked against
@@ -610,6 +655,16 @@ nc_resolve() {
     if [ "$GPU_LAYERS_EFFECTIVE" -gt 0 ]; then
         LLAMA_ROUTER_ARGS+=(--n-gpu-layers "$GPU_LAYERS_EFFECTIVE")
     fi
+    # The line llama-server.service gets for its environment (render_unit @LLAMA_ENVIRONMENT@).
+    LLAMA_ENVIRONMENT="# no extra environment (GPU_LAYERS=read would add GGML_CUDA_NO_PINNED=1)"
+    if [ "$GPU_MODE" = read ]; then
+        # Per-model settings (nc_models_preset). They must not be router options: the router
+        # lays its own options over every model's, so a --device here would win everywhere.
+        LLAMA_ROUTER_ARGS+=(--models-preset "$LLAMA_PRESET_FILE")
+        # llama.cpp puts CPU-side buffers in pinned memory when a CUDA device exists; Tegra
+        # boards before Xavier (sm_72) map it uncached for the CPU, which halves the writing.
+        LLAMA_ENVIRONMENT="Environment=GGML_CUDA_NO_PINNED=1"
+    fi
     if [ -n "$EXTRA_LLAMA_ARGS" ]; then
         # shellcheck disable=SC2206
         LLAMA_ROUTER_ARGS+=($EXTRA_LLAMA_ARGS)
@@ -623,6 +678,20 @@ nc_resolve() {
     else
         MIN_FREE_MB=$((MEM_TOTAL_MB * 65 / 100))
     fi
+}
+
+# The --models-preset file for GPU_LAYERS=read (05-services.sh installs it as LLAMA_PRESET_FILE).
+# [*] keeps every model off the GPU, also one added to MODELS_DIR by hand: the GPU code alone
+# takes ~0.5 GB of the Nano's shared RAM. The GPU_READ_MODELS keep their layers in CPU RAM
+# (n-gpu-layers 0, file-backed: no-host and load-mode mmap) and llama.cpp sends prompt batches
+# of 32+ tokens to the GPU. Tested on the Jetson Nano 2GB with llama.cpp v1.2.0.
+nc_models_preset() {
+    local name
+    printf '# Written by 05-services.sh for GPU_LAYERS=read. Change nano-chat.conf, not this file.\n'
+    printf '[*]\ndevice = none\n'
+    for name in ${GPU_READ_NAMES[@]+"${GPU_READ_NAMES[@]}"}; do
+        printf '\n[%s]\ndevice = CUDA0\nn-gpu-layers = 0\nno-host = 1\nload-mode = mmap\n' "$name"
+    done
 }
 
 nc_setup() {

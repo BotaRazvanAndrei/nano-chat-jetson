@@ -32,8 +32,15 @@
 #CTX_SIZE=4096
 # CPU threads (default: all cores; 4 on a Nano).
 #THREADS=4
-# Layers on the GPU: auto (all of them with a CUDA build, 0 with a CPU build) or a number.
+# GPU use: auto, read or a number of layers. auto: all layers on the GPU with a CUDA
+# build, "read" with a CUDA build on JetPack 4, nothing with a CPU build. read: the
+# weights stay in CPU RAM, the GPU reads the prompts (and photos) of GPU_READ_MODELS,
+# the CPU writes the answer. On the Nano 2GB that reads 3-4x faster and writes ~10%
+# slower; the GPU code costs ~0.5 GB of RAM per model process.
 #GPU_LAYERS=auto
+# Models for GPU_LAYERS=read (default on 2gb/4gb boards: the two small ones; the 2B
+# does not fit next to the GPU code on the Nano 2GB). The others stay off the GPU.
+#GPU_READ_MODELS="lfm2.5-vl-450m qwen3.5-0.8b"
 # Prompt cache in RAM, MiB. 0 on small boards; it would swap.
 #CACHE_RAM=0
 # Max tokens for one photo (more = finer detail, slower, more context used).

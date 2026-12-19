@@ -123,7 +123,8 @@ nano nano-chat.conf
 | `MODELS_DIR` | where the models live (an NVMe drive on big boards) | `04`, `05` |
 | `CTX_SIZE` | context in tokens (memory + chat + search + photo + answer) | `05` |
 | `THREADS` | CPU threads for the engine | `05` |
-| `GPU_LAYERS` | `auto`, or how many layers go to the GPU (CUDA build only) | `05` |
+| `GPU_LAYERS` | GPU use, CUDA build only: `auto`, `read`, or how many layers go to the GPU. `auto` = `read` on JetPack 4, all layers on JetPack 5/6. `read`: the weights stay in CPU RAM, the GPU reads prompts and photos, the CPU writes | `05` |
+| `GPU_READ_MODELS` | the models that use the GPU in `read` mode (2gb/4gb boards: `lfm2.5-vl-450m qwen3.5-0.8b`; bigger boards: all) | `05` |
 | `CACHE_RAM` | prompt cache in RAM, MiB (0 on small boards) | `05` |
 | `IMAGE_MAX_TOKENS` | detail for photos | `05` |
 | `MODELS_MAX` | models kept in RAM at the same time | `05` |

@@ -189,8 +189,18 @@ if [ "$(http_code "$LLAMA_URL/health")" = "200" ]; then
 else
     code="$(http_code "$LLAMA_URL/")"
     [ "$code" = "000" ] || die "Port $LLAMA_PORT is busy with something that is not a healthy llama-server (HTTP $code)."
-    info "Starting a temporary router: $LLAMA_BIN ${LLAMA_ROUTER_ARGS[*]}"
-    setsid "$LLAMA_BIN" "${LLAMA_ROUTER_ARGS[@]}" >"$ROUTER_LOG" 2>&1 </dev/null 9>&- &
+    # GPU_LAYERS=read: the service's settings, with the preset file written here (05 installs it).
+    smoke_args=("${LLAMA_ROUTER_ARGS[@]}")
+    smoke_env=()
+    if [ "$GPU_MODE" = read ]; then
+        nc_models_preset >"$MODELS_DIR/.smoke-preset.ini"
+        for i in "${!smoke_args[@]}"; do
+            [ "${smoke_args[$i]}" != "$LLAMA_PRESET_FILE" ] || smoke_args[$i]="$MODELS_DIR/.smoke-preset.ini"
+        done
+        smoke_env=(GGML_CUDA_NO_PINNED=1)
+    fi
+    info "Starting a temporary router: ${smoke_env[*]+${smoke_env[*]} }$LLAMA_BIN ${smoke_args[*]}"
+    setsid env ${smoke_env[@]+"${smoke_env[@]}"} "$LLAMA_BIN" "${smoke_args[@]}" >"$ROUTER_LOG" 2>&1 </dev/null 9>&- &
     TEMP_ROUTER_PID=$!
     add_cleanup stop_temp_router
     started=0

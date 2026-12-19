@@ -18,6 +18,8 @@ User=@USER@
 Group=@GROUP@
 WorkingDirectory=@HOME@
 Environment=HOME=@HOME@
+# GPU_LAYERS=read (a CUDA build on JetPack 4): keep CPU buffers out of pinned memory.
+@LLAMA_ENVIRONMENT@
 ExecStart=@LLAMA_BIN@ @LLAMA_ARGS@
 Restart=always
 RestartSec=5

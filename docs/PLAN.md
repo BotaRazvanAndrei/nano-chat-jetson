@@ -87,12 +87,13 @@ Related files:
 - [ ] BitNet 2B (1-bit model, ~0.5 GB, needs its own engine `bitnet.cpp`)
 - [ ] Connect n8n to the Jetson's OpenAI-compatible API
 - [ ] Speculative decoding (small model drafts, bigger model checks) for more speed
-- [ ] Old GPU build of llama.cpp to test faster prompt reading
+- [x] GPU build of llama.cpp for faster prompt reading: current llama.cpp patched for CUDA 10.2 (2026-12-19, see the notes)
 - [ ] Password on the chat page
 
 ---
 
 ## Notes and decisions log
+- 2026-12-19 (evening): the engine is now a CUDA build ("GPU reads, CPU writes"): current llama.cpp built for CUDA 10.2 with clang 14 and patches. The LFM and 0.8B read prompts and photos on the GPU (`GPU_LAYERS=read`, `GPU_READ_MODELS`); the 2B stays on the CPU (on the GPU it would leave ~40 MB of RAM free). Measured: a ~950-token prompt in 13 s instead of 52 (LFM) and 34 s instead of ~105 (0.8B), photos 6 s and 12 s; writing ~10% slower. A patch stopped every process of the CUDA build from loading ~400 MB of GPU code at start. The 0.8B keeps ~250 MB of CUDA setup in swap; it is never read again. Undo: `switch-engine.sh cpu` (keeps the CPU build as `/usr/local/bin/llama-server.cpu`).
 - 2026-12-19 (afternoon): "Hello" in a new chat on Qwen 2B took ~2 min: the memory part of the prompt (~400 tokens) is read at ~3.6 tokens/s, and the model's cached state had been replaced by memory-compaction test runs. llama.cpp already reuses that part between chats (checkpoint at the first user message), so the app now re-reads it in the background when the state is gone ("warm start", see MEMORY.md). Measured: a new chat's "Hello" reads 13 new tokens in 4 s, 13 s in total. Swap: the 8 GB swap file on the SD card stays as a safety net; it cannot speed anything up (the CPU's reading speed is the limit, and a model in swap would be far slower).
 - 2026-12-19: deployed (after the owner approved the preview on a Mac) the page fixes (background answers, list spinner, long-press delete, stored photos, reattach timer, Qwen3.5 prompt-cache fix) and the 'How it works' system monitor (`sysmon.py`, ~5 ms per 2 s poll, only while open). Then the nightly part too: new `compact.py` + `recall.py` (per-chat notes, index.md, recall.sqlite) deployed after 94 tests x3 on Python 3.6.15 and 124 tests on the board itself (Python 3.6.9, SQLite 3.22). Previous compact.py: `~/nano-chat-backups/compact-before-recall.py`. Recall in the chat UI (phase B) followed the same day (Recall button next to Search, "Searched N earlier chats" cards, Chat notes in the Memory tab). Backup of the previous app on the board: `~/nano-chat-backups/app-20261219-0102.tgz`. Remote access: Tailscale (see the README).
 - 2026-12-18: Phases 0-2 done. Card flashed from the Mac with `scripts/flash-sd.sh` (JetPack 4.6.1 image, 13.8 GB). First-boot wizard driven over the micro-USB serial console: user `<user>`, hostname `nano`, local time zone, APP partition max (118 GB), 4 GB swap from the wizard, MAXN.

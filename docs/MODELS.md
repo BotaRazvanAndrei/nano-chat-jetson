@@ -122,10 +122,12 @@ most about half of the board's memory.
 - Thinking off (`--reasoning off --reasoning-budget 0`); thinking would take minutes at
   these speeds.
 - Photos are resized to at most 768 px in the browser and limited to 384 image tokens.
+- With a CUDA build (experimental on JetPack 4), the GPU reads prompts and photos for the
+  LFM and the 0.8B (`GPU_LAYERS=read`, `GPU_READ_MODELS`); the weights stay in CPU RAM
+  and the CPU writes. The 2B stays on the CPU. The GPU code costs ~0.5 GB of RAM per
+  model that uses it.
 
 ## Ideas for later
 
 - **BitNet b1.58 2B4T**: 2.4B parameters in about 0.5 GB (1-bit). Needs `bitnet.cpp`, not llama.cpp.
 - **Speculative decoding** (a small model drafts, a bigger one checks) for more speed on 8 GB and up.
-- A CUDA build on the Nano: JetPack 4 is stuck on CUDA 10.2, too old for current llama.cpp.
-  Generating text is limited by memory speed, so the GPU would mostly help reading prompts.

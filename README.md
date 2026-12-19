@@ -154,15 +154,20 @@ The board this was built and tested on:
 - Jetson Nano 2GB Developer Kit, JetPack 4.6.1 (L4T R32.7.1), Ubuntu 18.04, Python 3.6.9
 - 128 GB microSD card, a Realtek USB Wi-Fi dongle, 5 V 3 A USB-C power
 - headless (desktop off), MAXN power mode, 8 GB swap file plus zram
-- llama.cpp 1.2.0, CPU build (gcc 11, 40 minutes to compile). CUDA on this board is
-  stuck at 10.2, too old for current llama.cpp.
+- llama.cpp 1.2.0 built with the board's CUDA 10.2 for its Maxwell GPU (sm_53), with
+  clang 14 as the CUDA compiler and a few patches (experimental, see Work in progress).
+  "GPU reads, CPU writes": for LFM2.5-VL and Qwen3.5 0.8B the GPU reads the prompt and
+  photos, and the CPU writes the answer. Qwen3.5 2B stays on the CPU: next to the GPU
+  code it would leave ~40 MB of RAM free.
 
-**Speeds** (CPU, 4 threads):
+**Speeds** (writing on the CPU, 4 threads; reading on the CPU before, the GPU now):
 
-| Model | Writing | Reading the prompt | Photos |
+| Model | Writing | Reading the prompt, CPU → GPU | Photos, CPU → GPU |
 |---|---|---|---|
-| LFM2.5-VL 450M | 9.3 tokens/s (~7 words/s) | ~17 tokens/s | yes, ~15 s per photo |
-| Qwen3.5 0.8B (default) | 3.9 tokens/s (~3 words/s) | ~8.5 to 9 tokens/s | yes, ~30 s per photo |
+| LFM2.5-VL 450M | 9.3 tokens/s (~7 words/s) | ~17 → ~70 tokens/s | ~15 → ~6 s per photo |
+| Qwen3.5 0.8B (default) | 3.9 tokens/s (~3 words/s) | ~9 → ~28 tokens/s | ~30 → ~12 s per photo |
+
+With the GPU, writing is about 10% slower, and a long prompt is read 3 to 4 times faster.
 | Qwen3.5 2B (text only) | 1.8 tokens/s (~1.3 words/s) | ~3.4 tokens/s | no |
 
 A follow-up in the same chat starts in a few seconds (prompt cache). The first message
@@ -188,9 +193,12 @@ is open.
 
 ## Work in progress
 
-- **CUDA on the original Nano** ([`gpu-nano/`](gpu-nano/), experimental, in progress): an
-  attempt to build current llama.cpp for the Nano's Maxwell GPU (sm_53) with the old
-  CUDA 10.2 that JetPack 4 ships. Until it works, the Nano runs the CPU build.
+- **CUDA on the original Nano** (experimental): current llama.cpp built for the Nano's
+  Maxwell GPU (sm_53) with the old CUDA 10.2 that JetPack 4 ships. It runs on the
+  author's board (see above). The build steps and patches are not published yet, so
+  `03-build-llama.sh` still builds for the CPU on JetPack 4. When the engine is a CUDA
+  build, the setup turns the GPU reading on by itself (`GPU_LAYERS`,
+  [docs/CUSTOMIZE.md](docs/CUSTOMIZE.md)).
 
 ## Customize
 
@@ -287,7 +295,17 @@ Things that cost time on the first board, so they don't cost you:
 - **llama.cpp's default 8 GB prompt cache in RAM** would swap on a 2 GB board:
   `--cache-ram 0`.
 - **A current CPU build beats an old GPU build** on the Nano: new models need a new
-  llama.cpp, and writing text is limited by memory speed, not by the GPU.
+  llama.cpp, and writing text is limited by memory speed, not by the GPU. A current build
+  patched for CUDA 10.2 does help with reading: the weights stay in normal memory
+  (`-ngl 0`), llama.cpp hands long prompts to the GPU, and the CPU still writes.
+- **Every process of the CUDA build used ~400 MB before doing anything**: on CUDA 10.2,
+  asking for the GPU's PCI address starts the GPU, which loads all of llama.cpp's GPU
+  code. The router and the models kept off the GPU paid for it too. A patch reads the
+  address from the device properties instead (router: +410 MB → +6 MB).
+- **Pinned memory is slow for the CPU on the Nano**: llama.cpp puts its CPU-side buffers
+  in CUDA "pinned" memory, which the CPU reads uncached on Tegra boards older than Xavier
+  (writing dropped from 9.75 to 4.3 tokens/s). `GGML_CUDA_NO_PINNED=1` and `--no-host`
+  keep them in normal memory.
 - **The board froze for hours with the power light on**: an experiment pinned most of the
   RAM as GPU memory. With 9 GB of swap free, the kernel swapped everything else out instead
   of killing anything, the USB Wi-Fi driver failed to get memory and never recovered, and

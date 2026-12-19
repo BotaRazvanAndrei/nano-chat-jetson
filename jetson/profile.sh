@@ -45,7 +45,9 @@ if [ "$MODE" = vars ]; then
     q MODELS "${MODEL_NAMES[*]}"; q PHOTO_MODELS "${PHOTO_MODELS[*]+${PHOTO_MODELS[*]}}"
     q DEFAULT_MODEL "$DEFAULT_MODEL"; q COMPACT_MODEL "$COMPACT_MODEL"
     q CTX_SIZE "$CTX_SIZE"; q THREADS "$THREADS"; q GPU_LAYERS "$GPU_LAYERS"
-    q GPU_LAYERS_EFFECTIVE "$GPU_LAYERS_EFFECTIVE"; q CACHE_RAM "$CACHE_RAM"
+    q GPU_LAYERS_EFFECTIVE "$GPU_LAYERS_EFFECTIVE"; q GPU_MODE "$GPU_MODE"
+    q GPU_READ_MODELS "${GPU_READ_NAMES[*]+${GPU_READ_NAMES[*]}}"; q LLAMA_ENVIRONMENT "$LLAMA_ENVIRONMENT"
+    q CACHE_RAM "$CACHE_RAM"
     q IMAGE_MAX_TOKENS "$IMAGE_MAX_TOKENS"; q IMAGE_TOKENS "$IMAGE_TOKENS"; q MODELS_MAX "$MODELS_MAX"
     q LLAMA_PORT "$LLAMA_PORT"; q NANO_PORT "$NANO_PORT"; q MODELS_DIR "$MODELS_DIR"
     q DISABLE_DESKTOP "$DISABLE_DESKTOP"; q TRIM_SERVICES "$TRIM_SERVICES"; q POWER_MODE "$POWER_MODE"
@@ -95,11 +97,16 @@ for name in "${MODEL_NAMES[@]}"; do
 done
 printf '  %-14s %s\n' "Chat default" "$DEFAULT_MODEL (the model picker has all of them)"
 printf '  %-14s %s\n' "Nightly job" "$COMPACT_MODEL writes the memory at 03:00"
-gpu_note="$GPU_LAYERS_EFFECTIVE"
+case "$GPU_MODE" in
+    layers) gpu_note="$GPU_LAYERS_EFFECTIVE layers on the GPU" ;;
+    read)   gpu_note="reads the prompts of ${GPU_READ_NAMES[*]:-no model}, layers stay in RAM (GPU_LAYERS=read)" ;;
+    *)      gpu_note="not used" ;;
+esac
 if [ "$GPU_LAYERS" = auto ] && [ "$LLAMA_BUILD_KIND" = none ] && [ "$BUILD" = cuda ]; then
-    gpu_note="$GPU_LAYERS_EFFECTIVE (if the CUDA build works, else 0)"
+    gpu_note="$gpu_note (if the CUDA build works, else not used)"
 fi
-printf '  %-14s %s\n' "Context" "$CTX_SIZE tokens, $THREADS threads, GPU layers $gpu_note, prompt cache $CACHE_RAM MiB, photo up to $IMAGE_MAX_TOKENS tokens"
+printf '  %-14s %s\n' "Context" "$CTX_SIZE tokens, $THREADS threads, prompt cache $CACHE_RAM MiB, photo up to $IMAGE_MAX_TOKENS tokens"
+printf '  %-14s %s\n' "GPU" "$gpu_note"
 printf '  %-14s %s\n' "Desktop" "$(yesno "$DISABLE_DESKTOP" "switched off (text console only; DISABLE_DESKTOP=1)" "kept (DISABLE_DESKTOP=0)")"
 printf '  %-14s %s\n' "System" "power mode $POWER_MODE, swap file ${SWAP_GB} GiB, zram $ZRAM, unneeded services $(yesno "$TRIM_SERVICES" "off" "kept")"
 printf '  %-14s %s\n' "Build" "$JOBS jobs, GGML_NATIVE=$GGML_NATIVE, LOWMEM=$LOWMEM"
@@ -120,6 +127,11 @@ else
     printf '  %-14s %s\n' "" "network watch off (NETWATCH=off)"
 fi
 printf '\nllama-server command (llama-server.service):\n  %s %s\n\n' "$LLAMA_BIN" "${LLAMA_ROUTER_ARGS[*]}"
+if [ "$GPU_MODE" = read ]; then
+    printf 'with %s and %s:\n' "${LLAMA_ENVIRONMENT#Environment=}" "$LLAMA_PRESET_FILE"
+    nc_models_preset | sed 's/^/  /'
+    printf '\n'
+fi
 if [ "$PROFILE" != 2gb ]; then
     printf 'Only the Jetson Nano 2GB has been tested on real hardware. This profile should work,\n'
     printf 'but it is untested: please report how it goes (docs/HARDWARE.md).\n\n'

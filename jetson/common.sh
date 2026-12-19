@@ -224,6 +224,7 @@ render_unit() {
     s="${s//@LLAMA_URL@/$LLAMA_URL}"
     s="${s//@LLAMA_BIN@/$LLAMA_BIN}"
     s="${s//@LLAMA_ARGS@/${LLAMA_ROUTER_ARGS[*]}}"
+    s="${s//@LLAMA_ENVIRONMENT@/$LLAMA_ENVIRONMENT}"
     s="${s//@MODELS_DIR@/$MODELS_DIR}"
     s="${s//@CTX_SIZE@/$CTX_SIZE}"
     s="${s//@DEFAULT_MODEL@/$DEFAULT_MODEL}"

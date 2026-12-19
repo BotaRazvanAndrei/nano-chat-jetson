@@ -2,7 +2,8 @@
 # 05-services.sh - run everything as services on boot (docs/SETUP.md step 8).
 #
 #   llama-server.service   llama.cpp router on 127.0.0.1:LLAMA_PORT (settings: ./profile.sh)
-#   nano-chat.service      python3 ~/nano-chat/nano_chat.py on 0.0.0.0:NANO_PORT
+#                          with GPU_LAYERS=read also /usr/local/share/nano-chat/models-preset.ini
+#   nano-chat.service     python3 ~/nano-chat/nano_chat.py on 0.0.0.0:NANO_PORT
 #   nano-compact.timer     python3 ~/nano-chat/compact.py every night at 03:00
 #
 # All three run as the user who runs this script (not root). The unit files
@@ -43,6 +44,10 @@ if [ "$DRY_RUN" = 1 ]; then
         printf '\n===== %s/%s (profile %s, llama-server build: %s) =====\n' "$UNIT_DST" "$name" "$PROFILE" "$LLAMA_BUILD_KIND"
         cat "$WORK/$name"
     done
+    if [ "$GPU_MODE" = read ]; then
+        printf '\n===== %s (GPU_LAYERS=read) =====\n' "$LLAMA_PRESET_FILE"
+        nc_models_preset
+    fi
     exit 0
 fi
 
@@ -68,9 +73,11 @@ if [ -n "$missing_models" ]; then
 else
     ok "models present in $MODELS_DIR"
 fi
-if [ "$LLAMA_BUILD_KIND" = cuda ]; then
-    ok "llama-server is a CUDA build: --n-gpu-layers $GPU_LAYERS_EFFECTIVE"
-fi
+case "$GPU_MODE" in
+    layers) ok "llama-server is a CUDA build: --n-gpu-layers $GPU_LAYERS_EFFECTIVE" ;;
+    read)   ok "llama-server is a CUDA build: the GPU reads prompts for ${GPU_READ_NAMES[*]+${GPU_READ_NAMES[*]}} (layers stay in RAM)" ;;
+    *)      [ "$LLAMA_BUILD_KIND" != cuda ] || ok "llama-server is a CUDA build, GPU not used (GPU_LAYERS=$GPU_LAYERS)" ;;
+esac
 
 APP_OK=1
 for f in nano_chat.py compact.py recall.py; do
@@ -101,6 +108,21 @@ for u in "${UNITS[@]}"; do
         ok "$name installed"
     fi
 done
+# The per-model settings of GPU_LAYERS=read. The router reads them when it starts, so a
+# change restarts llama-server.service like a changed unit does.
+if [ "$GPU_MODE" = read ]; then
+    nc_models_preset >"$WORK/models-preset.ini"
+    if cmp -s "$WORK/models-preset.ini" "$LLAMA_PRESET_FILE"; then
+        ok "$LLAMA_PRESET_FILE unchanged"
+    else
+        sudo install -D -m 0644 "$WORK/models-preset.ini" "$LLAMA_PRESET_FILE"
+        CHANGED="${CHANGED}llama-server.service "
+        ok "$LLAMA_PRESET_FILE installed (GPU reads prompts for ${GPU_READ_NAMES[*]+${GPU_READ_NAMES[*]}})"
+    fi
+elif [ -e "$LLAMA_PRESET_FILE" ]; then
+    sudo rm -f "$LLAMA_PRESET_FILE"
+    ok "$LLAMA_PRESET_FILE removed (GPU_LAYERS is not read)"
+fi
 sudo systemctl daemon-reload
 
 # start_unit NAME: start it, or restart it if its unit file just changed
