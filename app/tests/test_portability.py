@@ -40,7 +40,7 @@ PROBE = r"""
 import json, nano_chat as n
 print(json.dumps({"board": [n.BOARD_NAME, n.BOARD_FAMILY, n.BOARD_NICK], "nano": n.BOARD_IS_NANO,
                   "ctx": n.CTX_TOKENS, "img": n.IMAGE_TOKENS, "default": n.DEFAULT_MODEL,
-                  "instructions": n.INSTRUCTIONS}))
+                  "instructions": n.system_prompt("# Memory\n- Likes tea.")}))
 """
 
 
@@ -71,10 +71,12 @@ class BoardName(unittest.TestCase):
         self.assertEqual(d["board"], ["Jetson Nano 2GB", "Jetson Nano", "Nano"])
         self.assertTrue(d["nano"])
         self.assertEqual((d["ctx"], d["img"], d["default"]), (4096, 420, "qwen3.5-0.8b"))
-        # the exact sentence the Nano 2GB always had (prompt cache across updates)
+        # identity first, then the user's notes framed as the user's (tiny models took
+        # first-person notes as their own identity)
         self.assertTrue(d["instructions"].startswith(
             "You are Nano, a private AI assistant running on a small computer (a Jetson Nano) "
-            "in the user's home. The memory above"), d["instructions"][:120])
+            "in the user's home. You are not the user.\n\nNotes about the user"), d["instructions"][:160])
+        self.assertIn("- Likes tea.", d["instructions"])
 
     def test_override_and_instructions(self):
         d = probe(NANO_BOARD_NAME="Jetson AGX Orin 32GB")
@@ -161,6 +163,34 @@ class Models(unittest.TestCase):
 def tearDownModule():
     import shutil
     shutil.rmtree(_TMP, ignore_errors=True)
+
+
+class SystemPrompt(unittest.TestCase):
+    """Real board, 2026-12-19: with core.md lines like "My name is Razvan" first in the
+    system prompt, LFM2.5-VL 450M greeted as the user or recited its instructions."""
+
+    def test_notes_come_after_the_identity(self):
+        sp = nc.system_prompt("# Memory\n## Remembered\n- My name is Sam.", "qwen3.5-0.8b")
+        self.assertLess(sp.index("You are Nano"), sp.index("name is Sam"))
+        self.assertIn('"my" mean the user, not you', sp)
+        self.assertTrue(sp.endswith(nc.INSTRUCTIONS))
+
+    def test_notes_in_the_third_person(self):
+        tp = nc.third_person
+        self.assertEqual(tp("- My name is Sam. I live in Lisbon."), "- The user's name is Sam. The user lives in Lisbon.")
+        self.assertEqual(tp("- [2026-12-19] I moved to Porto"), "- [2026-12-19] The user moved to Porto")
+        self.assertEqual(tp("- I'm vegetarian and I try to run"), "- The user is vegetarian and the user tries to run")
+        self.assertEqual(tp("- Likes green tea"), "- Likes green tea")
+        self.assertEqual(tp("## Preferences"), "## Preferences")
+        sp = nc.system_prompt("# Memory\n## Remembered\n- My name is Sam.", "qwen3.5-0.8b")
+        self.assertIn("- The user's name is Sam.", sp)
+        self.assertNotIn("My name", sp)
+
+    def test_tiny_model_gets_no_notes(self):
+        sp = nc.system_prompt("# Memory\n## Remembered\n- My name is Sam.", "lfm2.5-vl-450m")
+        self.assertNotIn("Sam", sp)
+        self.assertNotIn("notes", sp.lower().replace("never invent facts", ""))
+        self.assertTrue(sp.startswith("You are Nano"))
 
 
 class AnswerAfterPlan(unittest.TestCase):

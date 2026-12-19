@@ -128,7 +128,7 @@ check "transcript exact format" $PY -c "
 import re,sys; s=open('$F1',encoding='utf-8').read()
 sys.exit(0 if re.match(r'\A# Chat \d{4}-\d\d-\d\d \d\d:\d\d\nmodel: qwen3\.5-0\.8b\n\n## User\nhello there\n\n## Assistant\nHello from qwen3\.5-0\.8b .+\n\n\Z', s, re.S) else 1)"
 check "request to llama: stream, max_tokens, model, thinking off" mocklog 'R[-1]["stream"] and 128<=R[-1]["max_tokens"]<=700 and R[-1]["extra"]["chat_template_kwargs"]=={"enable_thinking":False}'
-check "system prompt starts with core.md" mocklog 'txt(R[-1]["messages"][0]).startswith("# Memory\n(Nothing saved yet.)") and "You are Nano" in txt(R[-1]["messages"][0])'
+check "system prompt: identity, then core.md as the user's notes" mocklog 'txt(R[-1]["messages"][0]).startswith("You are Nano") and "the user, not you:\n# Memory\n(Nothing saved yet.)" in txt(R[-1]["messages"][0])'
 check "date/time goes in the user message, not the system prompt" mocklog 'txt(R[-1]["messages"][-1]).startswith("(Now: ") and "(Now:" not in txt(R[-1]["messages"][0])'
 
 O2="$WORK/o2"; chat "$O2" "{\"text\":\"and a second question\",\"model\":\"qwen3.5-0.8b\",\"chat_id\":\"$CID\"}"
@@ -215,7 +215,7 @@ check "same chat: system prefix unchanged, fact passed as a note after it" mockl
 check "command turn saved in the transcript (for compact.py)" $PY -c "import sys; s=open('$F1',encoding='utf-8').read(); sys.exit(0 if '## User\nremember that I like green tea\n\n## Assistant\nGot it, I\'ll remember that:\n\n> I like green tea\n\n' in s else 1)"
 check "command turn not sent to the model as history" mocklog 'not any("remember that" in txt(m) for m in R[-1]["messages"])'
 O12="$WORK/o12"; chat "$O12" '{"text":"new chat now","model":"qwen3.5-0.8b"}'
-check "new chat: core.md (with the fact) first in the system prompt" mocklog 'txt(R[-1]["messages"][0]).startswith("# Memory\n## Remembered\n- I like green tea")'
+check "new chat: core.md (with the fact) in the system prompt" mocklog '"the user, not you:\n# Memory\n## Remembered\n- The user likes green tea" in txt(R[-1]["messages"][0])'
 O13="$WORK/o13"; chat "$O13" '{"text":"Remember: I like green tea"}'
 check "remember twice: 'already'" ev "$O13" '"already" in T("memory")[0]["text"]'
 O14="$WORK/o14"; chat "$O14" '{"text":"forget about unicorns"}'

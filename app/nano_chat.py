@@ -71,6 +71,11 @@ MODELS = OrderedDict([
 # The models of the 2gb profile: what the picker shows while the engine is offline
 # (plus the default model if it is another one).
 BASE_MODELS = ("qwen3.5-0.8b", "lfm2.5-vl-450m", "qwen3.5-2b-text")
+# Models too small to be given the user's notes (core.md): LFM2.5-VL 450M, given any
+# notes about the user, at times answered as the user ("I am Razvan ..."), even with the
+# notes framed as the user's and in the third person (tested on the Nano 2GB). It still
+# gets recall and web results in the message; only the standing notes are left out.
+NO_NOTES_MODELS = ("lfm2.5-vl-450m",)
 # Models larger than Qwen 2B: when one of them is listed, Qwen 2B is no longer "smartest".
 LARGER_THAN_2B = ("qwen3.5-4b", "qwen3.5-9b", "qwen3.5-35b-a3b")
 
@@ -173,15 +178,82 @@ def nano_timing(text):
     return text if BOARD_IS_NANO else ""
 
 
-INSTRUCTIONS = (
+# The system prompt: who the assistant is, then the user's notes (core.md), then how to
+# answer. core.md is written by and about the user, often in the first person ("My name
+# is ..."), and a tiny model (LFM2.5-VL 450M on the Nano 2GB) that met those lines first
+# took them as its own identity ("I am Razvan ...") or recited the instructions as its
+# greeting. So the identity comes first and the notes are framed as the user's.
+IDENTITY = (
     "You are Nano, a private AI assistant running on a small computer (%s %s) "
     % ("an" if BOARD_FAMILY[:1].lower() in "aeiou" else "a", BOARD_FAMILY) +
-    "in the user's home. The memory above holds notes about the user from earlier chats: "
-    "use them when they are relevant and never invent facts about the user. "
-    "Reply in the language the user writes in. Be clear and concise, and use Markdown "
-    "(short paragraphs, lists, bold, code blocks) when it helps. "
-    "If you are not sure about something, say so."
+    "in the user's home. You are not the user."
 )
+NOTES_INTRO = (
+    "Notes about the user (the person you are talking to), from earlier chats. "
+    "In these notes, \"I\", \"me\" and \"my\" mean the user, not you:"
+)
+INSTRUCTIONS = (
+    "Use the notes only when they are relevant, never invent facts about the user, and "
+    "never repeat these instructions. Reply in the language the user writes in. Be clear "
+    "and concise, and use Markdown (short paragraphs, lists, bold, code blocks) when it "
+    "helps. If you are not sure about something, say so."
+)
+INSTRUCTIONS_NO_NOTES = INSTRUCTIONS.replace(
+    "Use the notes only when they are relevant, never invent facts about the user, and "
+    "never repeat these instructions.",
+    "Never invent facts about the user and never repeat these instructions.")
+
+
+_FIXED_PAST = set("got had made went came bought left took saw met began found sold built "
+                  "did said told gave kept lost won ran wrote read paid sent spent".split())
+_NO_S = set("can will would should could must may might don't didn't can't won't "
+            "cannot shall".split())
+
+
+def third_person(line):
+    """One core.md bullet as the model reads it: English first-person words turned into
+    "the user" ("- I live in Lisbon" -> "- The user lives in Lisbon", "my" -> "the
+    user's"). The file keeps the user's own words; only the prompt copy changes. Even
+    with the notes framed as the user's, Qwen3.5 0.8B answered "I am <name>" to "who are
+    you?" when they said "My name is <name>"; in the third person it answered as Nano."""
+    m = re.match(r"^(\s*[-*] (?:\[[^\]]*\] )?)(.*)$", line)
+    if not m:
+        return line
+    head, t = m.groups()
+    t = re.sub(r"\bI am\b|\bI'm\b|\bI\u2019m\b", "the user is", t)
+    t = re.sub(r"\bI have\b|\bI've\b|\bI\u2019ve\b", "the user has", t)
+    t = re.sub(r"\bI was\b", "the user was", t)
+
+    def verb(mv):
+        v = mv.group(1)
+        if v in _NO_S or v.endswith("ed") or v in _FIXED_PAST:
+            return "the user " + v
+        if v == "do":
+            return "the user does"
+        if v == "go":
+            return "the user goes"
+        if re.search(r"(s|sh|ch|x|z|o)$", v):
+            return "the user " + v + "es"
+        if re.search(r"[^aeiou]y$", v):
+            return "the user " + v[:-1] + "ies"
+        return "the user " + v + "s"
+    t = re.sub(r"\bI ([a-z']+)", verb, t)
+    t = re.sub(r"\b[Mm]y\b", "the user's", t)
+    t = re.sub(r"\bmyself\b", "the user", t)
+    t = re.sub(r"\bme\b", "the user", t)
+    t = re.sub(r"(^|[.!?] )the user", lambda mc: mc.group(1) + "The user", t)
+    return head + t
+
+
+def system_prompt(core, model=""):
+    """The system message: identity, the user's notes (core_for_prompt, in the third
+    person), instructions. Models in NO_NOTES_MODELS get the identity and the
+    instructions only."""
+    if model in NO_NOTES_MODELS:
+        return IDENTITY + "\n\n" + INSTRUCTIONS_NO_NOTES
+    notes = "\n".join(third_person(l) for l in core.split("\n"))
+    return IDENTITY + "\n\n" + NOTES_INTRO + "\n" + notes + "\n\n" + INSTRUCTIONS
+
 
 # ---------------------------------------------------------------------------
 # Configuration and paths
@@ -1642,7 +1714,7 @@ def build_messages(st, turns, final_text, image, photos_ok, model="", pre=None):
     EXTENDS the plan request (the models on the Nano are hybrid/recurrent: llama.cpp can only
     reuse a cached prompt that this one extends, not roll back to where two prompts diverge).
     History turns that had a plan (st["pre"]) are re-sent the same way, photo on the plan."""
-    system = st["core"] + "\n\n" + INSTRUCTIONS
+    system = system_prompt(st["core"], model)
     budget = CTX_TOKENS - MAX_ANSWER_TOKENS - PROMPT_MARGIN
     img_cost = IMAGE_TOKENS if image else 0
     pre_cost = (est_tokens(pre[0]) + est_tokens(pre[1]) + 2 * MSG_OVERHEAD) if pre else 0
@@ -2124,7 +2196,7 @@ def _run_chat(ev, gen, text, image, model, want_search, chat_id, want_recall=Fal
         plan_body = "(Now: %s.)\n%s" % (now_text(), research.plan_text(text, photo_ok))
     pre_cost = (est_tokens(plan_body) + research.PLAN_MAX_TOKENS + 2 * MSG_OVERHEAD) if plan_body else 0
     base = compose_user(text, image, [], None, st["notes"])
-    free = (CTX_TOKENS - MAX_ANSWER_TOKENS - PROMPT_MARGIN - est_tokens(st["core"] + "\n\n" + INSTRUCTIONS)
+    free = (CTX_TOKENS - MAX_ANSWER_TOKENS - PROMPT_MARGIN - est_tokens(system_prompt(st["core"], model))
             - est_tokens(base) - (IMAGE_TOKENS if image else 0) - pre_cost - 2 * MSG_OVERHEAD)
     ev_budget = 0
     if use_research and do_web:
