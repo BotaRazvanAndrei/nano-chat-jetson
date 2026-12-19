@@ -11,8 +11,12 @@ and that message is answered with what Nano finds on the web. The code is in
      adds a few words from the last turns of the chat.
    - The model writes the plan only when code can't: when you send a photo ("where can I
      buy these?"), when you point back at something ("how much does it cost?"), when a
-     follow-up opens with "and", "what about", "și", "dar" ("ok, and second hand?") or when
-     the message is long and chatty. That is one short model call that returns one line of JSON
+     follow-up opens with "and", "what about", "in the", "și", "dar" ("ok, and second
+     hand?"), when a short message in an ongoing chat names nothing itself ("so in the
+     second-hand market") or when the message is long and chatty. A message that names
+     something ("Atomic G9 price") is searched as it is.
+   - The words added from the chat favour the topic you typed (it also shows up in the
+     answers) and skip an answer you stopped. That is one short model call that returns one line of JSON
      (`{"item": …, "queries": […], "shop": …}`). A broken reply is repaired or replaced by
      the code plan, never shown to you.
 2. **Search.** The queries go to DuckDuckGo in parallel. If DuckDuckGo refuses (it limits

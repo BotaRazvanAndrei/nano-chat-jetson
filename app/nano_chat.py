@@ -1993,13 +1993,14 @@ def run_memory_command(ev, cmd, text, model, chat_id):
 
 
 def recent_texts(turns, n=2):
-    """The last n turns as plain texts (oldest first), for the code-built search queries."""
+    """The last n turns as (role, text) pairs (oldest first), for the code-built search queries
+    (research.context_words: it leaves out stopped answers and favours the user's words)."""
     out = []
     for u, a in turns[-n:]:
         if parse_memory_command(u) is not None:
             continue
-        out.append(strip_photo(u)[1] or "")
-        out.append(a)
+        out.append(("user", strip_photo(u)[1] or ""))
+        out.append(("assistant", a))
     return out
 
 
@@ -2079,6 +2080,8 @@ def web_research(ev, gen, st, turns, text, photo, model, info, want_search, link
                 txt += nano_timing(" (1\u20133 min on the Nano)" if e.get("photo") else " (30\u201390 s)")
             ev.send({"type": "status", "phase": RESEARCH_STATUS[e["stage"]], "text": txt})
 
+    plan_s = [None]
+
     def work():
         plan, pre = None, None
         if not want_search:
@@ -2100,6 +2103,7 @@ def web_research(ev, gen, st, turns, text, photo, model, info, want_search, link
                          "the search." % info["name"]})
             plan = research.plan_search(text, hist_texts, photo, plan_llm(gen, model), model,
                                         on_event=on_event, force=True, messages=msgs)
+            plan_s[0] = (plan.get("ms") or 0) / 1000.0
             if plan.get("raw"):
                 pre = (plan_body, plan["raw"])
         else:
@@ -2132,7 +2136,9 @@ def web_research(ev, gen, st, turns, text, photo, model, info, want_search, link
     elif res["notice"]:
         ev.send({"type": "notice", "text": res["notice"], "detail": res["error"]})
     log("research: mode=%s queries=%s plan=%s engine=%s pages=%d/%d tokens=%d took=%.1fs timings=%s%s",
-        res["mode"], len(res["queries"]), "model" if pre else "code", res["engine"], res["pages"]["ok"],
+        res["mode"], len(res["queries"]),
+        ("model(%.1fs)" % plan_s[0]) if pre and plan_s[0] is not None else ("model" if pre else "code"),
+        res["engine"], res["pages"]["ok"],
         res["pages"]["tried"], res["tokens"], time.time() - t0, res["timings"],
         (" error=" + res["error"][:200]) if res["error"] else "")
     return (res["evidence"] or None), pre

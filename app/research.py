@@ -167,7 +167,7 @@ reduceri oferta ofertă oferte
 """.split())
 
 DEICTIC = set("""
-these this those them it that they its their such same above previous earlier
+these this those them it that they its their such same above previous earlier one ones
 astea acestea aceste ăstea asta ăsta acesta aceasta aceștia astia lor ei ele ea el aia ăia aceia
 """.split())
 
@@ -346,7 +346,8 @@ PLAN_PROMPT = (
     "{photo}"
     "Write 1 to 3 short search queries (3-8 words each) that would find the best pages: use exact "
     "names, brands and model numbers, and words from the earlier messages when the request refers "
-    "to them. No filler words like \"search\", \"find\" or \"for me\". Write the queries in English, "
+    "to them. Fix spelling mistakes. No filler words like \"search\", \"find\" or \"for me\". "
+    "Write the queries in English, "
     "except one in the user's language when they want a local shop. Set \"shop\" to true if the user "
     "wants to buy something, compare prices or find a store.\n"
     "Request: {text}\n"
@@ -538,12 +539,29 @@ def _dedupe_queries(qs):
     return out[:MAX_QUERIES]
 
 
+_MIXED_CASE = re.compile(r"^[a-z\u00e0-\u024f]+[A-Z]")     # eMAG, iPhone, reComputer
+
+
+def _turns(history):
+    """history items as (role, text): plain strings (role None) or (role, text) pairs."""
+    out = []
+    for h in history or []:
+        role, t = (h[0], h[1]) if isinstance(h, (tuple, list)) and len(h) == 2 else (None, h)
+        if isinstance(t, str) and t.strip():
+            out.append((role, t))
+    return out
+
+
 def context_words(history, limit=3):
-    """Salient words of the last turns (brands, model numbers, capitalised names) to add to a
-    query like "where can I buy these?". history: list of strings, oldest first."""
-    scores = {}
-    recent = [h for h in (history or []) if h][-4:]
-    for age, h in enumerate(reversed(recent)):
+    """Salient words of the last turns to add to a query like "where can I buy these?":
+    brands, model numbers, capitalised names, and words that recur across turns, at least
+    once in the user's own words ("jetson" typed in lower case, then "Jetson Orin" in the
+    answer). history: strings or (role, text) pairs, oldest first. An answer the user stopped
+    ("(stopped)" at its end) is left out: it was often off track."""
+    recent = [(r, t) for r, t in _turns(history)
+              if not (r != "user" and t.rstrip().endswith("(stopped)"))][-4:]
+    scores, shown, seen = {}, {}, {}
+    for age, (role, h) in enumerate(reversed(recent)):
         h = re.sub(r"https?://\S+", " ", h)
         h = re.sub(r"\[photo\]", " ", h)
         for m in re.finditer(r"[A-Za-z\u00c0-\u024f0-9][\w\-\u00c0-\u024f]*", h):
@@ -551,25 +569,27 @@ def context_words(history, limit=3):
             f = fold(w)
             if f in STOP or f in FILLER or f in INTENT_WORDS or f in ("nano", "user", "assistant") or len(f) < 2:
                 continue
-            start = m.start() == 0 or h[max(0, m.start() - 2):m.start()].strip() in (".", "!", "?", ":")
+            prev = h[:m.start()].rstrip(" \t*_#>`\"'([")
+            start = not prev or prev[-1] in ".!?:\n"
             weight = 0.0
             if re.search(r"\d", w) and re.search(r"[A-Za-z]", w):
                 weight += 2.0        # model numbers: X5, G9, 27GL850
-            if w[:1].isupper() and not start:
-                weight += 1.5        # names, brands
+            if (w[:1].isupper() and not start) or _MIXED_CASE.search(w):
+                weight += 1.5        # names, brands (eMAG, iPhone too)
             if w.isupper() and len(w) > 1:
                 weight += 0.5
             if weight:
-                scores[w] = scores.get(w, 0) + weight / (1 + age)
+                scores[f] = scores.get(f, 0) + weight / (1 + age)
+            if f not in shown or (w[:1].isupper() and not shown[f][:1].isupper()):
+                shown[f] = w
+            seen.setdefault(f, {})[age] = role
+    for f, where in seen.items():
+        # the topic: said in more than one turn, at least once by the user (or roles unknown)
+        if len(where) > 1 and len(f) > 2 and not f.isdigit() and \
+                any(r in ("user", None) for r in where.values()):
+            scores[f] = scores.get(f, 0) + sum(1.0 / (1 + a) for a in where)
     ranked = sorted(scores.items(), key=lambda kv: -kv[1])
-    out, seen = [], set()
-    for w, _ in ranked:
-        if fold(w) not in seen:
-            seen.add(fold(w))
-            out.append(w)
-        if len(out) >= limit:
-            break
-    return out
+    return [shown[f] for f, _ in ranked[:limit]]
 
 
 def strip_filler(text):
@@ -590,13 +610,15 @@ def is_deictic(text):
     return any(fold(w) in DEICTIC for w in re.findall(r"[\w\u00c0-\u024f]+", text or "", re.U))
 
 
-# A follow-up that leans on the conversation without a pronoun opens with a continuation word,
-# maybe after an "ok"/"thanks": "ok and on the second-hand market?", "what about used ones?",
-# "și pe eMAG?", "dar second hand?". Matched on fold()ed text, so "și" and "si" are the same.
+# A follow-up that leans on the conversation without a pronoun opens with a continuation word
+# or a preposition, maybe after an "ok, so"/"thanks": "ok and on the second-hand market?",
+# "okay, so in the second-hand market", "what about used ones?", "și pe eMAG?", "dar second
+# hand?". Matched on fold()ed text, so "și" and "si" are the same.
 _LEAD_INTERJ = (r"(?:ok(?:ay|ey|e)?|k|hm+|um+|uh+|ah+|oh+|well|so|alright|right|yeah|yep|yes|no|nope|"
                 r"nice|cool|great|thanks|thank\s+you|thx|bine|deci|pai|aha|mersi|super|perfect)")
 _LEAD_CONT = (r"(?:and|also|but|or|what\s+about|how\s+about|same\s+(?:for|with|but|in|on)|"
-              r"si|dar|iar|sau|ce\s+zici\s+de|cum\s+ramane\s+cu)")
+              r"in|on|at|for|from|with|without|under|over|near|via|"
+              r"si|dar|iar|sau|ce\s+zici\s+de|cum\s+ramane\s+cu|pe|la|pentru|cu|din|fara|sub|peste|langa)")
 _CONTINUATION_RE = re.compile(r"^[\W_]*(?:%s\b[\W_]*)*%s\b" % (_LEAD_INTERJ, _LEAD_CONT), re.U)
 
 
@@ -607,6 +629,23 @@ def is_continuation(text):
 
 def leans_on_history(text):
     return is_deictic(text) or is_continuation(text)
+
+
+def has_own_name(text):
+    """Whether the message names something itself: a brand, place or model number ("Atomic
+    G9", "OLX", "16gb", "under 300 euro"). One without could be a follow-up in any words."""
+    t = re.sub(r"https?://\S+", " ", text or "")
+    for m in re.finditer(r"[\w\-\u00c0-\u024f]+", t, re.U):
+        w = m.group(0)
+        f = fold(w)
+        if f in STOP or f in FILLER or f in INTENT_WORDS:
+            continue
+        if re.search(r"\d", w) or _MIXED_CASE.search(w) or (w.isupper() and len(w) > 1):
+            return True      # 16gb, eMAG, OLX
+        prev = t[:m.start()].rstrip(" \t*_\"'([")
+        if w[:1].isupper() and prev and prev[-1] not in ".!?:\n":
+            return True
+    return False
 
 
 def fallback_queries(text, history=None, item=""):
@@ -633,10 +672,11 @@ def fallback_queries(text, history=None, item=""):
 
 
 def needs_model_plan(text, photo, history=None):
-    """Whether the planning call is worth its time (~1 min text-only, 2-4 min with a photo on
-    the 0.8B): a photo (only the model can see it), a request that leans on the conversation,
-    or a long chatty one. A plain keyword-like
-    question ("atomic redster g9 price") is searched with code-built queries."""
+    """Whether the planning call is worth its time (10-60 s text-only, minutes with a photo):
+    a photo (only the model can see it), a request that leans on the conversation (a pronoun,
+    an opening "and"/"in the", or a short one that names nothing itself), or a long chatty
+    one. A keyword-like question with a name ("atomic redster g9 price") is searched with
+    code-built queries."""
     if PLAN_POLICY == "always":
         return True
     if PLAN_POLICY == "never":
@@ -646,7 +686,18 @@ def needs_model_plan(text, photo, history=None):
     content = strip_filler(text)
     if history and (leans_on_history(text) or len(content) < 2):
         return True
+    if history and len(content) <= 6 and not has_own_name(text):
+        return True      # "so in the second-hand market": only the model can tell a follow-up
     return len((text or "").split()) > 25
+
+
+def _parts(toks):
+    """tokens and their hyphen/dot parts: "second-hand" -> {"second-hand", "second", "hand"}"""
+    out = set()
+    for t in toks:
+        out.add(t)
+        out.update(x for x in re.split(r"[.\-]", t) if len(x) > 1 and x not in STOP)
+    return out
 
 
 def parse_plan(raw, text, history=None, photo=False):
@@ -678,8 +729,8 @@ def parse_plan(raw, text, history=None, photo=False):
                 qs = _dedupe_queries([" ".join(strip_filler(item)[:8])] + qs)
         # the model dropped what the user actually asked for ("boots" in "what boots go with
         # them?"): put the code query first
-        own = set(tokens(" ".join(strip_filler(text))))
-        if qs and len(own) >= 2 and not any(set(tokens(q)) & own for q in qs):
+        own = _parts(tokens(" ".join(strip_filler(text))))
+        if qs and len(own) >= 2 and not any(_parts(tokens(q)) & own for q in qs):
             fb = fallback_queries(text, history, item)
             if fb:
                 qs = _dedupe_queries([fb[0]] + qs)

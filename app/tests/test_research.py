@@ -474,12 +474,57 @@ class TestQueriesAndIntent(unittest.TestCase):
             self.assertTrue(research.is_continuation(text), text)
             self.assertTrue(research.needs_model_plan(text, False, hist), text)
             q = research.fallback_queries(text, hist)[0]
-            self.assertIn("NX", q, text)
+            self.assertIn("16GB", q, text)
+            self.assertTrue("Jetson" in q or "NX" in q, text)
             self.assertNotIn("ok", research.tokens(q), text)
         self.assertEqual(research.strip_filler("ok and on the second hand market?"),
                          ["second", "hand", "market"])
         # without a conversation there is nothing to lean on
         self.assertFalse(research.needs_model_plan("and on the second hand market in Germany", False, None))
+
+    def test_short_follow_up_goes_to_the_model(self):
+        # a chat about a product typed in lower case, then an off-track answer the user stopped
+        hist = [("user", "how much does the coral dev board with 4gb cost?"),
+                ("assistant", "The Google Coral Dev Board 4GB sells for about 180 dollars.\n\n"
+                              "**Source:** [1] Coral Dev Board 4GB (Mouser)"),
+                ("user", "ok and on the secnd hand market?"),
+                ("assistant", "The results are about **Okay Magazine** and the Hungarian word okay.\n\n(stopped)")]
+        for text in ("okay, so in the second-hand market", "ok so on the second hand market?",
+                     "in the second hand market", u"și pe piața second hand", "used?",
+                     "best hiking boots for winter"):     # a new topic: the model tells them apart
+            self.assertTrue(research.needs_model_plan(text, False, hist), text)
+            self.assertFalse(research.needs_model_plan(text, False, None), text)
+        # a message with its own name is searched as it is
+        self.assertFalse(research.needs_model_plan("atomic redster g9 price", False, hist))
+        self.assertFalse(research.needs_model_plan("Raspberry Pi 5 price", False, hist))
+        # the code fallback takes the topic, not the stopped answer's words
+        ctx = research.context_words(hist)
+        self.assertIn("Coral", ctx)
+        for junk in ("Okay", "Magazine", "Hungarian", "secnd"):
+            self.assertNotIn(junk, ctx)
+        q = research.fallback_queries("okay, so in the second-hand market", hist)[0]
+        self.assertIn("Coral", q)
+        # the model's "second hand" query keeps the user's "second-hand": no code query in front
+        p = research.parse_plan('{"queries": ["used Google Coral Dev Board 4GB second hand price"]}',
+                                "okay, so in the second-hand market", hist)
+        self.assertEqual(p["queries"], ["used Google Coral Dev Board 4GB second hand price"])
+
+    def test_context_words_recurring_lowercase_topic(self):
+        hist = [("user", "is the sony wh-1000xm5 good for flights?"),
+                ("assistant", "Yes. The Sony headphones have strong noise cancelling and 30 hours of battery.")]
+        ctx = research.context_words(hist)
+        self.assertIn("Sony", ctx)                  # capitalised form preferred
+        self.assertIn("wh-1000xm5", [w.lower() for w in ctx])
+        # plain strings still work (roles unknown)
+        self.assertIn("Sony", research.context_words([h[1] for h in hist]))
+
+    def test_has_own_name(self):
+        for t in ("and on OLX?", "Raspberry Pi price", "under 300 euro", "the 16gb version",
+                  u"pe eMAG?"):
+            self.assertTrue(research.has_own_name(t), t)
+        for t in ("okay, so in the second-hand market", "Best hiking boots for winter",
+                  "What about used ones?", "OK and second hand?"):
+            self.assertFalse(research.has_own_name(t), t)
 
     def test_not_a_continuation(self):
         for text in ("android phones under 300 euro", "oracle database licence price",
