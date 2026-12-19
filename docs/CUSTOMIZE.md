@@ -135,6 +135,10 @@ nano nano-chat.conf
 | `SWAP_GB`, `ZRAM`, `WIFI_POWERSAVE` | swap file size, compressed RAM swap, Wi-Fi power saving | `02` |
 | `BUILD` | `auto`, `cpu` or `cuda` | `03` |
 | `JOBS`, `LOWMEM`, `GGML_NATIVE`, `CUDA_ARCH` | how llama.cpp is compiled | `03` |
+| `WATCHDOG_SEC`, `PANIC_REBOOT_SEC` | hardware watchdog timeout (20 s), reboot after a kernel panic (10 s); `0` = off | `06` |
+| `MEMGUARD`, `MEMGUARD_MIN_MB`, `MEMGUARD_SEC`, `MEMGUARD_REBOOT_AFTER` | memory guard `on`/`off`; free a model's RAM below 5% free RAM for 10 s; reboot after 3 kills that did not help | `06` |
+| `NETWATCH`, `NETWATCH_TARGET`, `NETWATCH_RESTART_AFTER`, `NETWATCH_REBOOT_AFTER`, `NETWATCH_APP_AFTER` | network watch `on`/`off`; what to ping (`gateway`); minutes down before restarting Wi-Fi (3) and rebooting (10); failed app checks before restarting it (3) | `06` |
+| `JOURNAL_MAX_MB` | disk space for the kept journal (64) | `06` |
 
 "Run again" is the setup script to run after a change (`02` = `./02-system.sh` and so on).
 The same names work as environment variables for one run, for example

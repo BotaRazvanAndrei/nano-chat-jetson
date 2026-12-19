@@ -15,7 +15,9 @@ NC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NC_KEYS="PROFILE BUILD MODELS DEFAULT_MODEL COMPACT_MODEL CTX_SIZE THREADS GPU_LAYERS
 CACHE_RAM IMAGE_MAX_TOKENS MODELS_MAX LLAMA_PORT NANO_PORT MODELS_DIR DISABLE_DESKTOP
 TRIM_SERVICES POWER_MODE SWAP_GB ZRAM WIFI_POWERSAVE JOBS GGML_NATIVE LOWMEM CUDA_ARCH
-EXTRA_LLAMA_ARGS"
+EXTRA_LLAMA_ARGS WATCHDOG_SEC PANIC_REBOOT_SEC MEMGUARD MEMGUARD_MIN_MB MEMGUARD_SEC
+MEMGUARD_REBOOT_AFTER NETWATCH NETWATCH_TARGET NETWATCH_RESTART_AFTER NETWATCH_REBOOT_AFTER
+NETWATCH_APP_AFTER JOURNAL_MAX_MB"
 
 # Where 03-build-llama.sh records which llama-server it installed ("cpu" or "cuda ...").
 LLAMA_BUILD_STAMP="/usr/local/share/nano-chat/llama-build"
@@ -357,6 +359,12 @@ _nc_bool() {
         *) die "$1 must be 0 or 1, got '$2'." ;;
     esac
 }
+_nc_onoff() {
+    case "$2" in
+        on|off) : ;;
+        *) die "$1 must be on or off, got '$2'." ;;
+    esac
+}
 _nc_in_list() {   # _nc_in_list WORD LIST
     case " $2 " in *" $1 "*) return 0 ;; esac
     return 1
@@ -476,6 +484,27 @@ nc_apply_profile() {
     : "${LOWMEM:=$d_lowmem}"
     : "${EXTRA_LLAMA_ARGS:=}"
 
+    # Always on (06-always-on.sh). The memory guard acts when MemAvailable stays below
+    # ~5% of RAM (99 MB on the Nano 2GB): model files are mmapped page cache and count
+    # as available, so normal use stays far above it (idle ~1.7 GB, chatting several
+    # hundred MB); a board that is thrashing sits at 40-60 MB.
+    local d_memguard=99
+    if [ "$MEM_TOTAL_MB" -gt 0 ]; then d_memguard=$((MEM_TOTAL_MB * 5 / 100)); fi
+    [ "$d_memguard" -ge 64 ] || d_memguard=64
+    [ "$d_memguard" -le 512 ] || d_memguard=512
+    : "${WATCHDOG_SEC:=20}"
+    : "${PANIC_REBOOT_SEC:=10}"
+    : "${MEMGUARD:=on}"
+    : "${MEMGUARD_MIN_MB:=$d_memguard}"
+    : "${MEMGUARD_SEC:=10}"
+    : "${MEMGUARD_REBOOT_AFTER:=3}"
+    : "${NETWATCH:=on}"
+    : "${NETWATCH_TARGET:=gateway}"
+    : "${NETWATCH_RESTART_AFTER:=3}"
+    : "${NETWATCH_REBOOT_AFTER:=10}"
+    : "${NETWATCH_APP_AFTER:=3}"
+    : "${JOURNAL_MAX_MB:=64}"
+
     _nc_int CTX_SIZE "$CTX_SIZE"
     _nc_int THREADS "$THREADS"
     _nc_int CACHE_RAM "$CACHE_RAM"
@@ -495,6 +524,19 @@ nc_apply_profile() {
     [ "$JOBS" -ge 1 ] || die "JOBS must be at least 1."
     case "$MODELS_DIR" in /*) : ;; *) die "MODELS_DIR must be an absolute path, got '$MODELS_DIR'." ;; esac
     case "$MODELS_DIR" in *" "*) die "MODELS_DIR must not contain spaces." ;; esac
+    local k
+    for k in WATCHDOG_SEC PANIC_REBOOT_SEC MEMGUARD_MIN_MB MEMGUARD_SEC MEMGUARD_REBOOT_AFTER \
+             NETWATCH_RESTART_AFTER NETWATCH_REBOOT_AFTER NETWATCH_APP_AFTER JOURNAL_MAX_MB; do
+        _nc_int "$k" "${!k}"
+    done
+    _nc_onoff MEMGUARD "$MEMGUARD"
+    _nc_onoff NETWATCH "$NETWATCH"
+    [ "$WATCHDOG_SEC" -eq 0 ] || [ "$WATCHDOG_SEC" -ge 5 ] || die "WATCHDOG_SEC must be 0 (off) or at least 5."
+    [ "$MEMGUARD_SEC" -ge 2 ] || die "MEMGUARD_SEC must be at least 2 (one sample every 2 s)."
+    [ "$JOURNAL_MAX_MB" -ge 16 ] || die "JOURNAL_MAX_MB must be at least 16."
+    case "$NETWATCH_TARGET" in
+        ''|*[!A-Za-z0-9.:-]*) die "NETWATCH_TARGET must be gateway, an IP address or a host name, got '$NETWATCH_TARGET'." ;;
+    esac
 }
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,15 @@
+# Installed as-is by 06-always-on.sh to /etc/systemd/system/nano-netwatch.timer.
+# Runs nano-netwatch.service every minute, starting 2 minutes after boot (Wi-Fi
+# needs a moment to connect). Persistent=false: missed runs are not made up.
+[Unit]
+Description=Nano Chat network and app check every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=60s
+AccuracySec=5s
+Persistent=false
+Unit=nano-netwatch.service
+
+[Install]
+WantedBy=timers.target

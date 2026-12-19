@@ -1,0 +1,247 @@
+#!/bin/bash
+# nano-netwatch - one check of the network and the chat app, run every minute by
+# nano-netwatch.timer (installed by 06-always-on.sh to /usr/local/sbin, run as root).
+# Logs: journalctl -t nano-netwatch
+#
+# Network: ping the default-route gateway (or NETWATCH_TARGET), 2 tries. No
+# default route counts as a failure too. Failed checks in a row are counted in
+# /run/nano-chat (tmpfs: starts at 0 after a reboot):
+#   RESTART_AFTER (3)      Wi-Fi radio off and on (NetworkManager if there is no Wi-Fi)
+#   2 x RESTART_AFTER (6)  restart NetworkManager
+#   REBOOT_AFTER (10)      reboot, only if: up for more than 15 min, no netwatch
+#                          reboot in the last 60 min, and the network worked at
+#                          some point since this boot. So a router that is down,
+#                          or Wi-Fi that was never set up, cannot cause a reboot loop.
+#   then, while it stays down, a soft restart every 15 checks.
+# A router that never answers ping (some block it) only counts "no default route";
+# set NETWATCH_TARGET to the address of something on the network that answers.
+#
+# App: GET http://127.0.0.1:NANO_PORT/favicon.ico (answered by nano_chat.py without
+# touching the model or the disk), 15 s timeout. APP_AFTER (3) failures in a row
+# while nano-chat.service is active -> systemctl restart nano-chat. llama-server is
+# not checked over HTTP (loading a model can take a minute); systemd restarts it
+# if it dies (Restart=always).
+#
+# Settings (environment; the unit sets them from nano-chat.conf):
+#   NANO_PORT (8000), NANO_NETWATCH_TARGET (gateway), NANO_NETWATCH_RESTART_AFTER (3),
+#   NANO_NETWATCH_REBOOT_AFTER (10, 0 = never), NANO_NETWATCH_APP_AFTER (3, 0 = no app check)
+# For tests: NANO_NETWATCH_RUN_DIR, NANO_NETWATCH_LIB_DIR, NANO_NETWATCH_UPTIME_FILE,
+#   NANO_NETWATCH_NOW, NANO_NETWATCH_SLEEP (seconds per pause, 1 = real), and stub
+#   ip/ping/nmcli/systemctl/curl/sync commands first in PATH.
+# Plain bash (3.2 compatible), so the tests also run on a Mac.
+set -u
+PATH="${PATH:-/usr/sbin:/usr/bin:/sbin:/bin}"
+
+num() {   # num VALUE DEFAULT: VALUE if it is a whole number, else DEFAULT
+    case "$1" in ''|*[!0-9]*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; esac
+}
+PORT="$(num "${NANO_PORT:-}" 8000)"
+TARGET="${NANO_NETWATCH_TARGET:-gateway}"
+RESTART_AFTER="$(num "${NANO_NETWATCH_RESTART_AFTER:-}" 3)"
+REBOOT_AFTER="$(num "${NANO_NETWATCH_REBOOT_AFTER:-}" 10)"
+APP_AFTER="$(num "${NANO_NETWATCH_APP_AFTER:-}" 3)"
+RUN_DIR="${NANO_NETWATCH_RUN_DIR:-/run/nano-chat}"
+LIB_DIR="${NANO_NETWATCH_LIB_DIR:-/var/lib/nano-chat}"
+UPTIME_FILE="${NANO_NETWATCH_UPTIME_FILE:-/proc/uptime}"
+NOW="$(num "${NANO_NETWATCH_NOW:-}" "$(date +%s)")"
+PAUSE="$(num "${NANO_NETWATCH_SLEEP:-}" 1)"   # 0 in tests
+MIN_UPTIME=900        # no reboot in the first 15 minutes after boot
+REBOOT_GAP=3600       # at most one netwatch reboot per hour
+SOFT_EVERY=15         # while it stays down: a soft restart every 15 checks
+APP_UNIT=nano-chat.service
+
+NET_FAILS="$RUN_DIR/netwatch-net-fails"
+APP_FAILS="$RUN_DIR/netwatch-app-fails"
+SEEN="$RUN_DIR/netwatch-seen"              # the target answered since this boot
+NOPING_LOGGED="$RUN_DIR/netwatch-noping-logged"
+LAST_REBOOT="$LIB_DIR/netwatch-last-reboot"
+
+log() { printf '%s\n' "$*"; }   # stdout -> journal (SyslogIdentifier=nano-netwatch)
+pause() { [ "$PAUSE" -eq 0 ] || sleep $(( $1 * PAUSE )); }
+
+# run_t SECONDS COMMAND...: with a time limit when "timeout" exists (a wedged
+# driver can make nmcli or systemctl hang)
+run_t() {
+    local secs="$1"
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "$secs" "$@"
+    else
+        "$@"
+    fi
+}
+
+read_num() { local v=""; [ -r "$1" ] && read -r v _ <"$1"; num "${v%%.*}" 0; }
+write_num() { printf '%s\n' "$2" >"$1" 2>/dev/null || log "cannot write $1"; }
+
+mkdir -p "$RUN_DIR" 2>/dev/null || { log "cannot create $RUN_DIR"; exit 1; }
+
+# ---------------------------------------------------------------------------
+# App: does nano_chat.py still answer?
+# ---------------------------------------------------------------------------
+check_app() {
+    local fails code
+    [ "$APP_AFTER" -gt 0 ] || return 0
+    if ! systemctl is-active --quiet "$APP_UNIT"; then
+        write_num "$APP_FAILS" 0    # stopped on purpose, or systemd is restarting it
+        return 0
+    fi
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "http://127.0.0.1:${PORT}/favicon.ico" 2>/dev/null)"
+    case "$code" in
+        [1-5][0-9][0-9])
+            fails="$(read_num "$APP_FAILS")"
+            [ "$fails" -eq 0 ] || log "chat app answers again (HTTP $code) after $fails failed checks"
+            write_num "$APP_FAILS" 0
+            return 0 ;;
+    esac
+    fails=$(( $(read_num "$APP_FAILS") + 1 ))
+    if [ "$fails" -ge "$APP_AFTER" ]; then
+        log "chat app did not answer on port $PORT in 15 s, $fails checks in a row: restarting $APP_UNIT"
+        run_t 120 systemctl restart "$APP_UNIT" || log "systemctl restart $APP_UNIT failed"
+        fails=0
+    else
+        log "chat app did not answer on port $PORT in 15 s ($fails of $APP_AFTER)"
+    fi
+    write_num "$APP_FAILS" "$fails"
+}
+
+# ---------------------------------------------------------------------------
+# Network
+# ---------------------------------------------------------------------------
+# Gateways of the IPv4 default routes, one per line ("-" for a route without one)
+default_gateways() {
+    ip -4 route show default 2>/dev/null | awk '
+        $1 == "default" { gw = "-"; for (i = 2; i < NF; i++) if ($i == "via") gw = $(i + 1); print gw }'
+}
+
+pings() { ping -c 2 -W 2 -q "$1" >/dev/null 2>&1; }
+
+# Sets NET_RESULT: ok | noroute | noanswer, and NET_WHAT (for the log)
+check_net() {
+    local gws gw
+    if [ "$TARGET" != gateway ]; then
+        NET_WHAT="$TARGET"
+        if pings "$TARGET"; then NET_RESULT=ok; else NET_RESULT=noanswer; fi
+        return 0
+    fi
+    gws="$(default_gateways)"
+    if [ -z "$gws" ]; then
+        NET_RESULT=noroute
+        NET_WHAT="no default route"
+        return 0
+    fi
+    NET_RESULT=noanswer
+    NET_WHAT="gateway $(printf '%s' "$gws" | tr '\n' ' ' | sed 's/ $//')"
+    for gw in $gws; do
+        if [ "$gw" = "-" ] || pings "$gw"; then   # a route without a gateway cannot be pinged
+            NET_RESULT=ok
+            return 0
+        fi
+    done
+}
+
+has_wifi() { run_t 15 nmcli -t -f TYPE device 2>/dev/null | grep -qx wifi; }
+
+restart_nm() {
+    log "restarting NetworkManager"
+    run_t 90 systemctl restart NetworkManager || log "systemctl restart NetworkManager failed"
+}
+
+# Soft restart 1: the Wi-Fi radio off and on. With the radio off, NetworkManager
+# takes the interface down, which makes a USB Wi-Fi driver (rtl8821cu and friends)
+# reset the adapter and its firmware state; with it on again NetworkManager
+# reconnects by itself. Restarting NetworkManager alone often keeps the stuck
+# link as it is (it "assumes" the existing connection), so that is step 2.
+soft_wifi() {
+    if has_wifi; then
+        log "turning the Wi-Fi radio off and on"
+        if run_t 30 nmcli radio wifi off; then
+            pause 3
+            run_t 30 nmcli radio wifi on && return 0
+        fi
+        log "nmcli radio did not work"
+        run_t 30 nmcli radio wifi on >/dev/null 2>&1 || true
+    fi
+    restart_nm
+}
+
+reboot_allowed() {   # sets WHY_NOT
+    local up last
+    up="$(read_num "$UPTIME_FILE")"
+    last="$(read_num "$LAST_REBOOT")"
+    if [ ! -e "$SEEN" ]; then
+        WHY_NOT="the network has not worked once since this boot (a reboot would not help)"
+    elif [ "$up" -lt "$MIN_UPTIME" ]; then
+        WHY_NOT="up only $((up / 60)) min (needs $((MIN_UPTIME / 60)))"
+    elif [ "$last" -gt 0 ] && [ $((NOW - last)) -lt "$REBOOT_GAP" ]; then
+        WHY_NOT="netwatch already rebooted $(((NOW - last) / 60)) min ago"
+    else
+        WHY_NOT=""
+        return 0
+    fi
+    return 1
+}
+
+# systemctl reboot; if the board is still up 3 min later (a wedged driver can hang
+# the shutdown), force it; then reboot without stopping anything. A shutdown that
+# hangs anyway is ended by the hardware watchdog (ShutdownWatchdogSec, 2 min).
+do_reboot() {
+    mkdir -p "$LIB_DIR" 2>/dev/null
+    write_num "$LAST_REBOOT" "$NOW"
+    run_t 30 sync
+    run_t 60 systemctl reboot || log "systemctl reboot failed"
+    pause 180
+    log "still up 3 min after systemctl reboot: systemctl reboot --force"
+    run_t 30 sync
+    run_t 60 systemctl reboot --force || log "systemctl reboot --force failed"
+    pause 60
+    log "still up: systemctl reboot --force --force (no unmounting)"
+    systemctl reboot --force --force
+}
+
+check_net
+fails="$(read_num "$NET_FAILS")"
+if [ "$NET_RESULT" = ok ]; then
+    [ "$fails" -eq 0 ] || log "network OK again ($NET_WHAT) after $fails failed checks"
+    write_num "$NET_FAILS" 0
+    : >"$SEEN"
+    check_app
+    exit 0
+fi
+if [ "$NET_RESULT" = noanswer ] && [ ! -e "$SEEN" ]; then
+    # Never answered since boot: maybe the router just ignores ping. Not counted.
+    if [ ! -e "$NOPING_LOGGED" ]; then
+        log "$NET_WHAT does not answer ping and has not since boot: not counted as a failure (set NETWATCH_TARGET in nano-chat.conf to something that answers)"
+        : >"$NOPING_LOGGED"
+    fi
+    check_app
+    exit 0
+fi
+
+fails=$((fails + 1))
+write_num "$NET_FAILS" "$fails"
+if [ "$NET_RESULT" = noroute ]; then
+    log "network check failed: no default route ($fails in a row)"
+else
+    log "network check failed: $NET_WHAT does not answer ping ($fails in a row)"
+fi
+
+if [ "$REBOOT_AFTER" -gt 0 ] && [ "$fails" -ge "$REBOOT_AFTER" ]; then
+    if reboot_allowed; then
+        log "REBOOTING: network down for $fails checks in a row, soft restarts did not help"
+        do_reboot
+        exit 0
+    fi
+    [ "$fails" -ne "$REBOOT_AFTER" ] || log "not rebooting: $WHY_NOT"
+fi
+if [ "$RESTART_AFTER" -gt 0 ]; then
+    if [ "$fails" -eq "$RESTART_AFTER" ]; then
+        soft_wifi
+    elif [ "$fails" -eq $((2 * RESTART_AFTER)) ]; then
+        restart_nm
+    elif [ "$fails" -gt $((2 * RESTART_AFTER)) ] && [ $((fails % SOFT_EVERY)) -eq 0 ]; then
+        if [ $(((fails / SOFT_EVERY) % 2)) -eq 1 ]; then soft_wifi; else restart_nm; fi
+    fi
+fi
+check_app
+exit 0

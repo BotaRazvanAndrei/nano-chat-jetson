@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# common.sh - settings and helpers shared by 02..05 and profile.sh. Sourced, not run.
+# common.sh - settings and helpers shared by 02..06 and profile.sh. Sourced, not run.
 #
 # The settings themselves (models, context size, threads, ports, ...) come from the
 # board profile and nano-chat.conf: see board.sh and nano-chat.conf.example.
@@ -229,6 +229,13 @@ render_unit() {
     s="${s//@DEFAULT_MODEL@/$DEFAULT_MODEL}"
     s="${s//@COMPACT_MODEL@/$COMPACT_MODEL}"
     s="${s//@IMAGE_TOKENS@/$IMAGE_TOKENS}"
+    s="${s//@MEMGUARD_MIN_MB@/$MEMGUARD_MIN_MB}"
+    s="${s//@MEMGUARD_SEC@/$MEMGUARD_SEC}"
+    s="${s//@MEMGUARD_REBOOT_AFTER@/$MEMGUARD_REBOOT_AFTER}"
+    s="${s//@NETWATCH_TARGET@/$NETWATCH_TARGET}"
+    s="${s//@NETWATCH_RESTART_AFTER@/$NETWATCH_RESTART_AFTER}"
+    s="${s//@NETWATCH_REBOOT_AFTER@/$NETWATCH_REBOOT_AFTER}"
+    s="${s//@NETWATCH_APP_AFTER@/$NETWATCH_APP_AFTER}"
     if [[ "$s" =~ @[A-Z_]+@ ]]; then
         die "Unfilled placeholder ${BASH_REMATCH[0]} in $1"
     fi

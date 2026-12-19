@@ -1,7 +1,7 @@
 #!/bin/bash
 # deploy.sh - copy the Jetson scripts and the chat app from this computer to the Jetson.
 #
-#   jetson/  ->  ~/nano-chat-setup/   (02..05 scripts, profile.sh, nano-chat.conf if you
+#   jetson/  ->  ~/nano-chat-setup/   (02..06 scripts, profile.sh, nano-chat.conf if you
 #                                      made one, systemd unit templates)
 #   app/     ->  ~/nano-chat/         (nano_chat.py, sysmon.py, compact.py, recall.py, static/)
 #

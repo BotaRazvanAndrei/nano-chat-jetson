@@ -1,0 +1,22 @@
+# Template: 06-always-on.sh replaces the @...@ values and installs this as
+# /etc/systemd/system/nano-netwatch.service. Edit the template, not the copy.
+#
+# One check of the network and the chat app (jetson/bin/nano-netwatch), started
+# every minute by nano-netwatch.timer. Runs as root: it restarts NetworkManager,
+# nano-chat and, as a last resort, the board. Logs: journalctl -t nano-netwatch
+[Unit]
+Description=Nano Chat network and app check
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nano-netwatch
+Environment=NANO_PORT=@NANO_PORT@
+Environment=NANO_NETWATCH_TARGET=@NETWATCH_TARGET@
+Environment=NANO_NETWATCH_RESTART_AFTER=@NETWATCH_RESTART_AFTER@
+Environment=NANO_NETWATCH_REBOOT_AFTER=@NETWATCH_REBOOT_AFTER@
+Environment=NANO_NETWATCH_APP_AFTER=@NETWATCH_APP_AFTER@
+SyslogIdentifier=nano-netwatch
+# A check takes seconds; a reboot that has to be forced waits up to 4 min.
+TimeoutStartSec=6min
+OOMScoreAdjust=-900

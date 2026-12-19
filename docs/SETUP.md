@@ -168,6 +168,7 @@ sudo reboot
 ./03-build-llama.sh     # builds llama-server (about 40 min on the Nano 2GB)
 ./04-models.sh          # downloads and checks the models, then tries each one
 ./05-services.sh        # installs and starts the services
+./06-always-on.sh       # watchdogs, so it keeps running 24/7 (step 7)
 ```
 
 Each script ends with a "Done when" check and tells you if something is missing. All of
@@ -180,8 +181,40 @@ What they install:
 | `llama-server.service` | the AI engine on `127.0.0.1:8080`, loads models on demand |
 | `nano-chat.service` | the chat page and its API on port 8000 |
 | `nano-compact.timer` | the nightly memory job at 03:00 (`compact.py`) |
+| `nano-memguard.service` | frees RAM before the board locks up (`06`) |
+| `nano-netwatch.timer` | checks the network and the chat page every minute (`06`) |
 
-## 7. Chat
+## 7. Keep it running 24/7
+
+**board:** `./06-always-on.sh` (after `./05-services.sh`). It sets the board up to get
+itself out of trouble with nobody there:
+
+| Layer | What it does |
+|---|---|
+| Hardware watchdog | systemd feeds the board's watchdog chip; if the kernel or systemd hangs, the chip resets the board. systemd asks for 20 s; the chip rounds it to a timeout it supports (the Nano 2GB's max77620 watchdog: 64 s, see `journalctl -b \| grep -i watchdog`). A shutdown that hangs is cut off after 2 min. |
+| Kernel panic | reboot after a kernel panic or oops instead of staying frozen |
+| `nano-memguard` | when free RAM stays below about 5% for 10 s (99 MB on the Nano 2GB), the kernel kills a model process and the engine reloads it on the next message. If 3 kills in 10 minutes don't help, it reboots. |
+| `nano-netwatch` | every minute: ping the router and ask the chat page. Wi-Fi off and on after 3 failed minutes, NetworkManager restarted after 6, reboot after 10. The chat app is restarted after 3 minutes without an answer. |
+| No sleep | suspend and hibernate are switched off |
+| Journal on disk | logs survive a reboot, up to 64 MB |
+| Restart always | `llama-server` and `nano-chat` are restarted whatever made them stop (in `05`'s units) |
+
+Reboots are limited: never in the first 15 minutes after boot and at most once an hour.
+The network watch reboots only if the network worked at some point since boot, so a
+router that is down or Wi-Fi that was never set up cannot cause a reboot loop.
+
+Check the memory guard's numbers after a day of normal use; the threshold should be well
+below the lowest value it has seen:
+```
+nano-memguard --report
+```
+
+All settings are in `nano-chat.conf` ("Always on"); `./06-always-on.sh --uninstall`
+removes everything it added and restores what was there before. If your router does not
+answer ping, the script says so: set `NETWATCH_TARGET` to something on your network that
+does.
+
+## 8. Chat
 
 Open `http://<board>.local:8000` on a phone or computer on the same network. On a phone,
 "Add to Home Screen" makes it look like an app.
@@ -204,7 +237,10 @@ systemctl status llama-server nano-chat
 journalctl -u nano-chat -n 50 --no-pager
 journalctl -u llama-server -n 50 --no-pager
 journalctl -u nano-compact -n 50 --no-pager      # the nightly job
+journalctl -t nano-memguard -t nano-netwatch     # what the watchdogs did
+journalctl -b -1 -n 100 --no-pager               # the end of the previous boot
 curl -s http://127.0.0.1:8080/v1/models          # what the engine has
+nano-memguard --report                           # free RAM and the guard's thresholds
 free -h
 ```
 More in the README's [Troubleshooting](../README.md#troubleshooting).

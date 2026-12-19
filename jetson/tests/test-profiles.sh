@@ -5,7 +5,7 @@
 #   bash jetson/tests/test-profiles.sh
 #
 # For every simulated board (NC_SIM presets) it checks the chosen tier, build and
-# models, runs the --dry-run of 02..05, and checks that the Jetson Nano 2GB still
+# models, runs the --dry-run of 02..06, and checks that the Jetson Nano 2GB still
 # gets exactly the tested configuration. Then overrides, the config file and bad
 # values. Also bash -n on every script, and shellcheck when it is installed.
 set -u
@@ -70,7 +70,7 @@ while IFS='|' read -r preset tier build arch dflt ctx desk models; do
     printf '%-16s %-5s %-5s %-5s %-16s %-6s %s GB\n' "$preset" "$(get PROFILE)" "$(get BUILD)" "$(get CUDA_ARCH)" \
         "$(get DEFAULT_MODEL)" "$(get CTX_SIZE)" "$(awk -v b="$(get DOWNLOAD_BYTES)" 'BEGIN { printf "%.2f", b / 1e9 }')"
     # every script's dry run works for this board
-    for s in 02-system.sh 03-build-llama.sh 04-models.sh 05-services.sh; do
+    for s in 02-system.sh 03-build-llama.sh 04-models.sh 05-services.sh 06-always-on.sh; do
         if env NC_CONF="$TMP/none.conf" NC_SIM="$preset" bash "$JET/$s" --dry-run >"$TMP/dry" 2>&1; then
             pass
         else
@@ -106,6 +106,19 @@ expect "nano-2gb parity" JOBS 2
 expect "nano-2gb parity" LOWMEM 1
 expect "nano-2gb parity" POWER_MODE max
 expect "nano-2gb parity" MIN_FREE_MB 1450
+# always on (06-always-on.sh)
+expect "nano-2gb always on" WATCHDOG_SEC 20
+expect "nano-2gb always on" PANIC_REBOOT_SEC 10
+expect "nano-2gb always on" MEMGUARD on
+expect "nano-2gb always on" MEMGUARD_MIN_MB 99
+expect "nano-2gb always on" MEMGUARD_SEC 10
+expect "nano-2gb always on" MEMGUARD_REBOOT_AFTER 3
+expect "nano-2gb always on" NETWATCH on
+expect "nano-2gb always on" NETWATCH_TARGET gateway
+expect "nano-2gb always on" NETWATCH_RESTART_AFTER 3
+expect "nano-2gb always on" NETWATCH_REBOOT_AFTER 10
+expect "nano-2gb always on" NETWATCH_APP_AFTER 3
+expect "nano-2gb always on" JOURNAL_MAX_MB 64
 env NC_CONF="$TMP/none.conf" NC_SIM=nano-2gb bash "$JET/03-build-llama.sh" --dry-run >"$TMP/dry" 2>&1
 want_cmake="-DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-11 -DCMAKE_CXX_COMPILER=g++-11 -DCMAKE_C_FLAGS=--param ggc-min-expand=20 --param ggc-min-heapsize=32768 -DCMAKE_CXX_FLAGS=--param ggc-min-expand=20 --param ggc-min-heapsize=32768 -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=ON -DGGML_CUDA=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_IS_DEV=OFF"
 got_cmake="$(sed -n '/CPU build in/,$p' "$TMP/dry" | sed -n '2,$p' | sed 's/^ *//' | tr '\n' ' ' | sed 's/ $//')"
@@ -119,6 +132,35 @@ for line in 'Environment=NANO_CONTEXT_TOKENS=4096' 'Environment=NANO_DEFAULT_MOD
             'User=u' 'ExecStart=/usr/bin/python3 /home/u/nano-chat/nano_chat.py'; do
     grep -qxF "$line" "$TMP/units" && pass || fail "nano-2gb units: missing '$line'"
 done
+# 24/7: llama-server and nano-chat restart always, without a start limit
+[ "$(grep -cx 'Restart=always' "$TMP/units")" -eq 2 ] && pass || fail "units: Restart=always not in both services"
+[ "$(grep -cx 'StartLimitIntervalSec=0' "$TMP/units")" -eq 2 ] && pass || fail "units: StartLimitIntervalSec=0 not in both services"
+grep -q 'Restart=on-failure' "$TMP/units" && fail "units: Restart=on-failure left" || pass
+# The always-on units and files
+env NC_CONF="$TMP/none.conf" NC_SIM=nano-2gb bash "$JET/06-always-on.sh" --dry-run >"$TMP/aon" 2>&1
+for line in 'Environment=NANO_MEMGUARD_MIN_MB=99' 'Environment=NANO_MEMGUARD_SEC=10' \
+            'Environment=NANO_PORT=8000' 'Environment=NANO_NETWATCH_TARGET=gateway' \
+            'Environment=NANO_NETWATCH_REBOOT_AFTER=10' 'OOMScoreAdjust=-1000' 'Restart=always' \
+            'OnUnitActiveSec=60s' 'Persistent=false' 'RuntimeWatchdogSec=20' 'ShutdownWatchdogSec=2min' \
+            'kernel.panic = 10' 'kernel.panic_on_oops = 1' 'Storage=persistent' 'SystemMaxUse=64M'; do
+    grep -qxF "$line" "$TMP/aon" && pass || fail "06 dry run: missing '$line'"
+done
+env NC_CONF="$TMP/none.conf" NC_SIM=nano-2gb MEMGUARD=off NETWATCH=off WATCHDOG_SEC=0 \
+    bash "$JET/06-always-on.sh" --dry-run >"$TMP/aon" 2>&1
+grep -Eq '^===== .*(nano-memguard|nano-netwatch)|RuntimeWatchdogSec' "$TMP/aon" && fail "06 dry run: parts that are off still listed" || pass
+env NC_CONF="$TMP/none.conf" NC_SIM=nano-2gb MEMGUARD_MIN_MB=150 NANO_PORT=8100 \
+    bash "$JET/06-always-on.sh" --dry-run >"$TMP/aon" 2>&1
+grep -qxF 'Environment=NANO_MEMGUARD_MIN_MB=150' "$TMP/aon" && grep -qxF 'Environment=NANO_PORT=8100' "$TMP/aon" \
+    && pass || fail "06 dry run: overrides not in the units"
+env NC_CONF="$TMP/none.conf" NC_SIM=nano-2gb bash "$JET/06-always-on.sh" --dry-run --uninstall >"$TMP/aon" 2>&1 \
+    && grep -q 'would remove' "$TMP/aon" && pass || fail "06 --dry-run --uninstall"
+# The memory guard threshold scales with RAM: 5%, between 64 and 512 MB
+for c in nano-4gb:198 orin-nano-4gb:172 xavier-nx-8gb:388 orin-nx-16gb:512 agx-orin-64gb:512; do
+    vars "${c%%:*}"
+    expect "${c%%:*} memguard" MEMGUARD_MIN_MB "${c#*:}"
+done
+vars nano-2gb NC_SIM_MEM_MB=1000
+expect "small board memguard floor" MEMGUARD_MIN_MB 64
 
 # ---------------------------------------------------------------------------
 # GPU layers follow the installed build
@@ -165,7 +207,9 @@ expect "env beats config file" PROFILE 16gb
 
 # Bad values stop with a message
 for bad in "CTX_SIZE=abc" "MODELS=no-such-model" "PROFILE=3gb" "BUILD=gpu" "DISABLE_DESKTOP=yes" \
-           "POWER_MODE=fast" "MODELS_DIR=models" "GGML_NATIVE=on"; do
+           "POWER_MODE=fast" "MODELS_DIR=models" "GGML_NATIVE=on" "NETWATCH=yes" "MEMGUARD=1" \
+           "WATCHDOG_SEC=3" "MEMGUARD_SEC=1" "MEMGUARD_MIN_MB=lots" "NETWATCH_TARGET=a b" \
+           "NETWATCH_REBOOT_AFTER=-1" "JOURNAL_MAX_MB=8"; do
     if env NC_CONF="$TMP/none.conf" NC_SIM=nano-2gb "$bad" bash "$JET/profile.sh" --vars >/dev/null 2>"$TMP/err"; then
         fail "$bad was accepted"
     elif grep -q ERROR "$TMP/err"; then

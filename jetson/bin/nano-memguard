@@ -1,0 +1,430 @@
+#!/usr/bin/python3
+# nano-memguard - kill a model process before the board runs out of RAM.
+#
+# Installed to /usr/local/sbin by 06-always-on.sh and run as root by
+# nano-memguard.service. Logs: journalctl -t nano-memguard
+#
+# Why: on a Jetson, GPU memory is ordinary RAM. When something pins most of it
+# (a CUDA experiment, nvmap buffers), the kernel swaps everything else out and
+# thrashes instead of calling the OOM killer, because swap never runs out. The
+# board then stays "on" for hours with Wi-Fi and USB networking dead. Kernel 4.9
+# has no PSI and Ubuntu 18.04 has no earlyoom, so this watches /proc/meminfo:
+#
+#   MemAvailable below MIN_MB for SEC seconds            -> act
+#   MemAvailable below MIN_MB and heavy swap-in, or
+#   MemAvailable below MIN_MB and swap almost full       -> act after 2 samples
+#
+# "Act" = echo f > /proc/sysrq-trigger: the kernel OOM killer kills the process
+# with the highest oom_score, by design a llama-server model process
+# (OOMScoreAdjust=500; the router reloads it on the next request). Then a quiet
+# period (COOLDOWN). If REBOOT_AFTER kills within 10 minutes did not help (pinned
+# GPU memory belongs to no process the OOM killer can see), reboot, at most once
+# an hour and not in the first 15 minutes after boot.
+#
+# Normal use never gets near the threshold: llama.cpp mmaps the model files, so
+# the weights are page cache and count as available (an idle Nano 2GB shows
+# ~1.7 GB available, a chat several hundred MB).
+#
+#   nano-memguard              the guard (what the service runs)
+#   nano-memguard --report     current numbers, the thresholds and the lowest
+#                              MemAvailable seen since the service started
+#   nano-memguard --replay F   tests: feed "MemAvailable_MB SwapFree_MB [pswpin/s]"
+#                              lines from F (one per sample), print the decisions
+#
+# Settings (environment; the unit sets them from nano-chat.conf):
+#   NANO_MEMGUARD_MIN_MB (99)   NANO_MEMGUARD_SEC (10)   NANO_MEMGUARD_REBOOT_AFTER (3, 0 = never)
+#   NANO_MEMGUARD_INTERVAL (2)  NANO_MEMGUARD_COOLDOWN (30)  NANO_MEMGUARD_SWAP_PCT (10)
+#   NANO_MEMGUARD_SWAPIN_FAST (1000 pages/s)
+# For tests: NANO_MEMGUARD_MEMINFO, NANO_MEMGUARD_VMSTAT, NANO_MEMGUARD_UPTIME,
+#   NANO_MEMGUARD_TRIGGER (file that receives "f"), NANO_MEMGUARD_STATE_DIR,
+#   NANO_MEMGUARD_RUN_DIR, NANO_MEMGUARD_DRY=1 (log, do nothing), NANO_MEMGUARD_MAX_SAMPLES.
+#
+# Python 3.6, standard library only. It locks itself in RAM (mlockall) and keeps
+# its files open, so it does not have to page anything in during a crunch.
+import os
+import sys
+import time
+
+KILL_WINDOW = 600      # seconds: REBOOT_AFTER kills within this window -> reboot
+MIN_UPTIME = 900       # never reboot in the first 15 minutes after boot
+REBOOT_GAP = 3600      # at most one memguard reboot per hour
+REBOOT_WAIT = 180      # "systemctl reboot" did not finish after this: force it
+
+
+def env_num(name, default, cast=int):
+    try:
+        v = cast(os.environ.get(name, default))
+    except ValueError:
+        v = cast(default)
+    return v if v >= 0 else cast(default)
+
+
+class Settings(object):
+    def __init__(self):
+        self.min_mb = env_num("NANO_MEMGUARD_MIN_MB", 99)
+        self.sec = env_num("NANO_MEMGUARD_SEC", 10, float)
+        self.interval = env_num("NANO_MEMGUARD_INTERVAL", 2, float)
+        self.cooldown = env_num("NANO_MEMGUARD_COOLDOWN", 30, float)
+        self.swap_pct = env_num("NANO_MEMGUARD_SWAP_PCT", 10)
+        self.swapin_fast = env_num("NANO_MEMGUARD_SWAPIN_FAST", 1000)
+        self.reboot_after = env_num("NANO_MEMGUARD_REBOOT_AFTER", 3)
+        self.dry = os.environ.get("NANO_MEMGUARD_DRY", "") not in ("", "0")
+        self.max_samples = env_num("NANO_MEMGUARD_MAX_SAMPLES", 0)
+        self.meminfo = os.environ.get("NANO_MEMGUARD_MEMINFO", "/proc/meminfo")
+        self.vmstat = os.environ.get("NANO_MEMGUARD_VMSTAT", "/proc/vmstat")
+        self.uptime = os.environ.get("NANO_MEMGUARD_UPTIME", "/proc/uptime")
+        self.trigger = os.environ.get("NANO_MEMGUARD_TRIGGER", "/proc/sysrq-trigger")
+        self.state_dir = os.environ.get("NANO_MEMGUARD_STATE_DIR", "/var/lib/nano-chat")
+        self.run_dir = os.environ.get("NANO_MEMGUARD_RUN_DIR", "/run/nano-chat")
+        if self.interval <= 0:
+            self.interval = 2.0
+        # samples in a row below the threshold before acting (10 s / 2 s = 5)
+        self.low_samples = max(1, int(round(self.sec / self.interval)))
+        self.fast_samples = min(2, self.low_samples)
+
+
+def parse_meminfo(data):
+    """kB values of the fields we use, from the bytes of /proc/meminfo."""
+    out = {"MemTotal": 0, "MemAvailable": 0, "SwapTotal": 0, "SwapFree": 0}
+    for line in data.split(b"\n"):
+        parts = line.split()
+        if len(parts) >= 2:
+            key = parts[0].rstrip(b":").decode("ascii", "replace")
+            if key in out:
+                try:
+                    out[key] = int(parts[1])
+                except ValueError:
+                    pass
+    return out
+
+
+def parse_pswpin(data):
+    """Pages swapped in since boot, from the bytes of /proc/vmstat (-1 if missing)."""
+    for line in data.split(b"\n"):
+        if line.startswith(b"pswpin "):
+            try:
+                return int(line.split()[1])
+            except (IndexError, ValueError):
+                return -1
+    return -1
+
+
+class Guard(object):
+    """The decision logic, without any I/O: step() gets one sample and returns
+    (action, reason) with action None, "kill" or "reboot"."""
+
+    def __init__(self, s):
+        self.s = s
+        self.low = 0               # samples in a row below the threshold
+        self.quiet_until = -1.0    # no action before this time (cooldown)
+        self.kills = []            # times of recent kills
+
+    def step(self, now, m, swapin_rate):
+        s = self.s
+        avail_mb = m["MemAvailable"] // 1024
+        if avail_mb >= s.min_mb:
+            self.low = 0
+            return None, ""
+        self.low += 1
+        if now < self.quiet_until:
+            return None, ""
+        swap_total, swap_free = m["SwapTotal"], m["SwapFree"]
+        swap_low = swap_total == 0 or swap_free * 100 < swap_total * s.swap_pct
+        thrashing = s.swapin_fast > 0 and swapin_rate >= s.swapin_fast
+        need = s.fast_samples if (swap_low or thrashing) else s.low_samples
+        if self.low < need:
+            return None, ""
+        why = "MemAvailable %d MB < %d MB for %d samples (%.0f s)" % (
+            avail_mb, s.min_mb, self.low, self.low * s.interval)
+        if thrashing:
+            why += ", swapping in %d pages/s" % swapin_rate
+        if swap_low:
+            why += ", swap free %d of %d MB" % (swap_free // 1024, swap_total // 1024)
+        self.low = 0
+        self.quiet_until = now + s.cooldown
+        self.kills = [t for t in self.kills if now - t < KILL_WINDOW]
+        if s.reboot_after > 0 and len(self.kills) >= s.reboot_after:
+            self.kills = []
+            return "reboot", why + "; %d kills in %d min did not help" % (s.reboot_after, KILL_WINDOW // 60)
+        self.kills.append(now)
+        return "kill", why
+
+
+def reboot_allowed(uptime_s, now_wall, last_reboot_wall):
+    """(ok, why not): not right after boot, and not again within the hour."""
+    if uptime_s < MIN_UPTIME:
+        return False, "up only %d min (needs %d)" % (uptime_s // 60, MIN_UPTIME // 60)
+    if last_reboot_wall > 0 and now_wall - last_reboot_wall < REBOOT_GAP:
+        return False, "memguard already rebooted %d min ago" % ((now_wall - last_reboot_wall) // 60)
+    return True, ""
+
+
+def log(msg):
+    # stdout goes to the journal with SyslogIdentifier=nano-memguard. Not "logger":
+    # starting a process is the last thing to do while RAM is gone.
+    try:
+        sys.stdout.write(msg + "\n")
+        sys.stdout.flush()
+    except (OSError, ValueError):
+        pass
+
+
+def read_fd(fd, size=8192):
+    os.lseek(fd, 0, os.SEEK_SET)
+    return os.read(fd, size)
+
+
+def read_file(path, default=b""):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        return default
+
+
+def read_int_file(path):
+    try:
+        return int(float(read_file(path).split()[0]))
+    except (IndexError, ValueError):
+        return 0
+
+
+def lock_in_ram():
+    """mlockall(MCL_CURRENT | MCL_FUTURE): our pages are never swapped or dropped."""
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.mlockall(1 | 2) != 0:
+            return "mlockall failed (errno %d)" % ctypes.get_errno()
+        for line in read_file("/proc/self/status").split(b"\n"):
+            if line.startswith(b"VmLck:"):
+                return "locked in RAM: %s" % line.split(b":", 1)[1].strip().decode("ascii")
+        return "locked in RAM"
+    except Exception as e:     # never fatal
+        return "mlockall failed: %s" % e
+
+
+def spawn(argv):
+    """Start a command without waiting for it (fork + exec, no subprocess import)."""
+    try:
+        pid = os.fork()
+    except OSError as e:
+        log("could not start %s: %s" % (" ".join(argv), e))
+        return
+    if pid == 0:
+        try:
+            os.execv(argv[0], argv)
+        finally:
+            os._exit(127)
+
+
+def reboot(s, trig_fd):
+    """systemctl reboot; if still up REBOOT_WAIT s later, force it; then sysrq.
+    A shutdown that hangs is also cut short by the hardware watchdog
+    (ShutdownWatchdogSec, 06-always-on.sh)."""
+    if s.dry:
+        log("dry run: would reboot now")
+        return
+    try:
+        os.makedirs(s.state_dir, exist_ok=True)
+        with open(os.path.join(s.state_dir, "memguard-last-reboot"), "w") as f:
+            f.write("%d\n" % int(time.time()))
+    except OSError as e:
+        log("could not record the reboot time: %s" % e)
+    spawn(["/bin/systemctl", "reboot"])
+    time.sleep(REBOOT_WAIT)
+    log("still up %d s after systemctl reboot: forcing it" % REBOOT_WAIT)
+    spawn(["/bin/systemctl", "reboot", "--force"])
+    time.sleep(60)
+    log("still up: emergency sync, read-only remount and reboot (sysrq s, u, b)")
+    for key, pause in ((b"s", 5), (b"u", 3), (b"b", 0)):
+        try:
+            os.write(trig_fd, key)
+        except OSError:
+            pass
+        time.sleep(pause)
+
+
+class Status(object):
+    """The lowest MemAvailable since the start, in /run/nano-chat/memguard.status,
+    rewritten in place only when a new low is reached (for --report)."""
+
+    def __init__(self, s):
+        self.fd = -1
+        self.lowest = None
+        self.since = time.strftime("%Y-%m-%d %H:%M:%S")
+        try:
+            os.makedirs(s.run_dir, exist_ok=True)
+            self.fd = os.open(os.path.join(s.run_dir, "memguard.status"),
+                              os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        except OSError:
+            pass
+
+    def update(self, avail_mb):
+        if self.lowest is not None and avail_mb >= self.lowest:
+            return
+        self.lowest = avail_mb
+        if self.fd < 0:
+            return
+        line = "lowest_available_mb=%d at=%s since=%s" % (
+            avail_mb, time.strftime("%Y-%m-%d %H:%M:%S"), self.since)
+        try:
+            os.lseek(self.fd, 0, os.SEEK_SET)
+            os.write(self.fd, (line.ljust(120) + "\n").encode("ascii"))
+        except OSError:
+            pass
+
+
+def run(s):
+    try:
+        mem_fd = os.open(s.meminfo, os.O_RDONLY)
+    except OSError as e:
+        log("cannot read %s: %s" % (s.meminfo, e))
+        return 1
+    try:
+        vm_fd = os.open(s.vmstat, os.O_RDONLY)
+    except OSError:
+        vm_fd = -1
+    trig_fd = -1
+    if not s.dry:
+        try:
+            trig_fd = os.open(s.trigger, os.O_WRONLY | os.O_APPEND)
+        except OSError as e:
+            log("cannot open %s (%s): running as a dry run" % (s.trigger, e))
+            s.dry = True
+    if os.geteuid() == 0:
+        # The unit sets LC_ALL=C, so no locale archive is mapped (and locked) too.
+        log(lock_in_ram())
+
+    m = parse_meminfo(read_fd(mem_fd))
+    log("started: MemTotal %d MB, MemAvailable %d MB, swap free %d of %d MB; acting below %d MB "
+        "for %.0f s (2 samples with swap-in >= %d pages/s or swap < %d%% free), cooldown %.0f s, "
+        "reboot after %s%s" % (
+            m["MemTotal"] // 1024, m["MemAvailable"] // 1024, m["SwapFree"] // 1024,
+            m["SwapTotal"] // 1024, s.min_mb, s.low_samples * s.interval, s.swapin_fast,
+            s.swap_pct, s.cooldown,
+            ("%d kills in %d min" % (s.reboot_after, KILL_WINDOW // 60)) if s.reboot_after else "never",
+            " (DRY RUN)" if s.dry else ""))
+    guard = Guard(s)
+    status = Status(s)
+    last_swapin = -1
+    last_t = 0.0
+    was_low = False
+    n = 0
+    while True:
+        now = time.monotonic()
+        m = parse_meminfo(read_fd(mem_fd))
+        rate = 0
+        if vm_fd >= 0:
+            swapin = parse_pswpin(read_fd(vm_fd, 32768))   # /proc/vmstat is ~4 KB
+            if last_swapin >= 0 and swapin >= last_swapin and now > last_t:
+                rate = int((swapin - last_swapin) / (now - last_t))
+            last_swapin, last_t = swapin, now
+        avail_mb = m["MemAvailable"] // 1024
+        status.update(avail_mb)
+        action, why = guard.step(now, m, rate)
+        low = avail_mb < s.min_mb
+        if low and not was_low:
+            log("RAM low: MemAvailable %d MB (threshold %d MB), swap free %d MB, swap-in %d pages/s"
+                % (avail_mb, s.min_mb, m["SwapFree"] // 1024, rate))
+        elif was_low and not low:
+            log("RAM back to normal: MemAvailable %d MB" % avail_mb)
+        was_low = low
+        if action == "reboot":
+            ok, why_not = reboot_allowed(read_int_file(s.uptime), time.time(),
+                                         read_int_file(os.path.join(s.state_dir, "memguard-last-reboot")))
+            if ok:
+                log("REBOOTING: " + why)
+                reboot(s, trig_fd)
+            else:
+                log("would reboot (%s), but %s: killing again instead" % (why, why_not))
+                action = "kill"
+        if action == "kill":
+            if s.dry:
+                log("dry run: would ask the kernel to kill the biggest memory user: " + why)
+            else:
+                # First the kill, then the log line: the log may block while RAM is gone.
+                try:
+                    os.write(trig_fd, b"f")
+                    log("asked the kernel to kill the biggest memory user (sysrq f): %s. "
+                        "Which process: journalctl -k | grep -i 'killed process'" % why)
+                except OSError as e:
+                    log("writing to %s failed: %s (%s)" % (s.trigger, e, why))
+        n += 1
+        if s.max_samples and n >= s.max_samples:
+            return 0
+        time.sleep(s.interval)
+
+
+def replay(s, path):
+    """Feed recorded samples through the Guard at virtual time (no sleeping, no
+    actions). MemTotal and SwapTotal come from NANO_MEMGUARD_MEMINFO."""
+    base = parse_meminfo(read_file(s.meminfo))
+    guard = Guard(s)
+    actions = []
+    i = 0
+    for raw in read_file(path).decode("utf-8").splitlines():
+        line = raw.split("#", 1)[0].split()
+        if not line:
+            continue
+        m = dict(base)
+        m["MemAvailable"] = int(line[0]) * 1024
+        m["SwapFree"] = int(line[1]) * 1024 if len(line) > 1 else base["SwapFree"]
+        rate = int(line[2]) if len(line) > 2 else 0
+        t = i * s.interval
+        action, why = guard.step(t, m, rate)
+        if action:
+            print("t=%gs %s: %s" % (t, action, why))
+            actions.append("%s@%g" % (action, t))
+        i += 1
+    print("samples: %d" % i)
+    print("actions: %s" % (" ".join(actions) or "none"))
+    return 0
+
+
+def report(s):
+    m = parse_meminfo(read_file(s.meminfo))
+    total = m["MemTotal"] // 1024
+    print("MemTotal       %6d MB" % total)
+    print("MemAvailable   %6d MB" % (m["MemAvailable"] // 1024))
+    print("Swap free      %6d MB of %d MB" % (m["SwapFree"] // 1024, m["SwapTotal"] // 1024))
+    print("Threshold      %6d MB (%.1f%% of RAM): act after %.0f s below it, or after %.0f s"
+          % (s.min_mb, 100.0 * s.min_mb / max(total, 1), s.low_samples * s.interval,
+             s.fast_samples * s.interval))
+    print("               when swapping in >= %d pages/s or swap is < %d%% free"
+          % (s.swapin_fast, s.swap_pct))
+    print("Cooldown       %6.0f s between kills; reboot after %s"
+          % (s.cooldown, ("%d kills in %d min" % (s.reboot_after, KILL_WINDOW // 60))
+                         if s.reboot_after else "never (NANO_MEMGUARD_REBOOT_AFTER=0)"))
+    st = read_file(os.path.join(s.run_dir, "memguard.status")).decode("ascii", "replace").strip()
+    if st:
+        print("Seen           " + st)
+        print("               (keep MEMGUARD_MIN_MB well below the lowest value seen in normal use)")
+    else:
+        print("Seen           nothing yet (is nano-memguard.service running?)")
+    return 0
+
+
+def main(argv):
+    s = Settings()
+    if len(argv) > 1 and argv[1] in ("-h", "--help"):
+        for line in read_file(os.path.abspath(argv[0])).decode("utf-8").splitlines()[1:40]:
+            if not line.startswith("#"):
+                break
+            print(line[2:])
+        return 0
+    if len(argv) > 1 and argv[1] == "--report":
+        return report(s)
+    if len(argv) > 2 and argv[1] == "--replay":
+        return replay(s, argv[2])
+    if len(argv) > 1:
+        sys.stderr.write("Unknown option: %s (try --help)\n" % argv[1])
+        return 2
+    return run(s)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv))
+    except KeyboardInterrupt:
+        sys.exit(130)

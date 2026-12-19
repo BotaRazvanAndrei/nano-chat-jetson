@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # profile.sh - show what this board is and which settings the setup scripts will use.
-# Changes nothing. Run it on the Jetson before 02..05, and after editing nano-chat.conf.
+# Changes nothing. Run it on the Jetson before 02..06, and after editing nano-chat.conf.
 #
 #   ./profile.sh            readable summary and the llama-server command line
 #   ./profile.sh --vars     KEY=value lines (for scripts and tests)
@@ -13,7 +13,7 @@
 #          orin-nano-8gb orin-nx-16gb agx-orin-32gb agx-orin-64gb
 # All NC_SIM_* variables are listed in board.sh. The other scripts take --dry-run
 # with the same variables: 02 (system plan), 03 (CMake flags), 04 (downloads),
-# 05 (the systemd units it would install).
+# 05 (the systemd units it would install), 06 (the always-on setup).
 set -euo pipefail
 
 MODE=summary
@@ -53,6 +53,11 @@ if [ "$MODE" = vars ]; then
     q GGML_NATIVE "$GGML_NATIVE"; q LOWMEM "$LOWMEM"; q MIN_FREE_MB "$MIN_FREE_MB"
     q DOWNLOAD_BYTES "$total_bytes"; q LLAMA_ARGS "${LLAMA_ROUTER_ARGS[*]}"
     q CONF_FILE "$NC_CONF_FILE"; q CONF_USED "$NC_CONF_USED"
+    q WATCHDOG_SEC "$WATCHDOG_SEC"; q PANIC_REBOOT_SEC "$PANIC_REBOOT_SEC"; q JOURNAL_MAX_MB "$JOURNAL_MAX_MB"
+    q MEMGUARD "$MEMGUARD"; q MEMGUARD_MIN_MB "$MEMGUARD_MIN_MB"; q MEMGUARD_SEC "$MEMGUARD_SEC"
+    q MEMGUARD_REBOOT_AFTER "$MEMGUARD_REBOOT_AFTER"; q NETWATCH "$NETWATCH"; q NETWATCH_TARGET "$NETWATCH_TARGET"
+    q NETWATCH_RESTART_AFTER "$NETWATCH_RESTART_AFTER"; q NETWATCH_REBOOT_AFTER "$NETWATCH_REBOOT_AFTER"
+    q NETWATCH_APP_AFTER "$NETWATCH_APP_AFTER"
     i=0
     for entry in "${DOWNLOADS[@]}"; do
         q "DOWNLOAD_$i" "$entry"
@@ -99,6 +104,21 @@ printf '  %-14s %s\n' "Desktop" "$(yesno "$DISABLE_DESKTOP" "switched off (text 
 printf '  %-14s %s\n' "System" "power mode $POWER_MODE, swap file ${SWAP_GB} GiB, zram $ZRAM, unneeded services $(yesno "$TRIM_SERVICES" "off" "kept")"
 printf '  %-14s %s\n' "Build" "$JOBS jobs, GGML_NATIVE=$GGML_NATIVE, LOWMEM=$LOWMEM"
 printf '  %-14s %s\n' "Ports" "chat page $NANO_PORT (all interfaces), llama-server $LLAMA_PORT (127.0.0.1 only)"
+if [ "$WATCHDOG_SEC" -gt 0 ]; then aon="hardware watchdog ${WATCHDOG_SEC} s"; else aon="no hardware watchdog"; fi
+if [ "$PANIC_REBOOT_SEC" -gt 0 ]; then aon="$aon, reboot ${PANIC_REBOOT_SEC} s after a kernel panic"; fi
+printf '  %-14s %s\n' "Always on" "$aon, journal kept (up to ${JOURNAL_MAX_MB} MB)"
+if [ "$MEMGUARD" = on ]; then
+    printf '  %-14s %s\n' "" "memory guard: free RAM below ${MEMGUARD_MIN_MB} MB for ${MEMGUARD_SEC} s -> kill a model process"
+else
+    printf '  %-14s %s\n' "" "memory guard off (MEMGUARD=off)"
+fi
+if [ "$NETWATCH" = on ]; then
+    nw="network watch ($NETWATCH_TARGET): restart Wi-Fi after $NETWATCH_RESTART_AFTER min down"
+    if [ "$NETWATCH_REBOOT_AFTER" -gt 0 ]; then nw="$nw, reboot after $NETWATCH_REBOOT_AFTER min"; fi
+    printf '  %-14s %s\n' "" "$nw"
+else
+    printf '  %-14s %s\n' "" "network watch off (NETWATCH=off)"
+fi
 printf '\nllama-server command (llama-server.service):\n  %s %s\n\n' "$LLAMA_BIN" "${LLAMA_ROUTER_ARGS[*]}"
 if [ "$PROFILE" != 2gb ]; then
     printf 'Only the Jetson Nano 2GB has been tested on real hardware. This profile should work,\n'

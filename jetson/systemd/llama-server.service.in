@@ -9,6 +9,8 @@
 [Unit]
 Description=llama.cpp router (llama-server) for Nano Chat
 After=network.target
+# Restart=always below, with no limit on restarts: never give up (24/7).
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -17,7 +19,7 @@ Group=@GROUP@
 WorkingDirectory=@HOME@
 Environment=HOME=@HOME@
 ExecStart=@LLAMA_BIN@ @LLAMA_ARGS@
-Restart=on-failure
+Restart=always
 RestartSec=5
 TimeoutStopSec=30
 # If RAM runs out, the kernel kills a model process before sshd or Nano Chat.

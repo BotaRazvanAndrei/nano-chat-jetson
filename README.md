@@ -104,6 +104,7 @@ cd ~/nano-chat-setup
 ./03-build-llama.sh     # about 40 min on a Nano 2GB
 ./04-models.sh          # downloads 2.4 GB (2gb tier) up to 27 GB (32gb tier)
 ./05-services.sh
+./06-always-on.sh       # watchdogs: it keeps running with nobody around
 ```
 
 Then open `http://<board>.local:8000` on your phone.
@@ -178,6 +179,8 @@ each. The rest is page cache.
 | `llama-server.service` | the engine, `127.0.0.1:8080`, one model in RAM |
 | `nano-chat.service` | the chat page, port 8000 |
 | `nano-compact.timer` | the nightly memory job at 03:00, using Qwen 2B (up to 5 hours) |
+| `nano-memguard.service` | frees RAM before the board locks up |
+| `nano-netwatch.timer` | checks Wi-Fi and the chat page every minute |
 
 The "How it works" screen costs about 5 ms of CPU per update (every 2 s), only while it
 is open.
@@ -206,6 +209,25 @@ context size, ports, keeping the desktop and more are set in one file,
 - Everything is plain text in a git repository on the board, so you can read, edit, back
   up or delete it. Details: [docs/MEMORY.md](docs/MEMORY.md).
 
+## Running 24/7
+
+The board is meant to answer around the clock with nobody touching it.
+`jetson/06-always-on.sh` adds the safety nets:
+
+- **Hardware watchdog**: if the kernel or systemd hangs, the board's watchdog chip resets it.
+  A kernel panic or oops also ends in a reboot.
+- **Memory guard** (`nano-memguard`): when free RAM stays near zero, the kernel kills the
+  model process before the board thrashes itself into a freeze; the engine reloads the
+  model on the next message. A reboot if that does not help.
+- **Network watch** (`nano-netwatch`): every minute it pings the router and asks the chat
+  page. Lost Wi-Fi gets the radio switched off and on, then NetworkManager restarted, then
+  a reboot after 10 minutes. A chat page that stops answering is restarted.
+- No suspend, services that always restart, and a journal kept on disk so you can read
+  what happened after a reboot.
+
+Reboots are limited to one an hour, and never in the first 15 minutes after boot. Details
+and settings: [docs/SETUP.md](docs/SETUP.md#7-keep-it-running-247).
+
 ## Remote access
 
 The chat page has **no password**. Keep it on your home network and do not forward port
@@ -229,7 +251,11 @@ Install the Tailscale app on your phone, log in to the same account, and open
 | The page does not load | Same network? `systemctl status nano-chat` on the board. Some Android phones don't resolve `.local` names: use the board's IP (`hostname -I`). |
 | "The AI engine is offline" | `systemctl status llama-server`, `journalctl -u llama-server -n 50`. Are the models in `~/models`? Run `./04-models.sh` again. |
 | The first answer takes a minute | Normal on the Nano 2GB: loading a model takes 20 to 40 s, reading the memory and instructions up to a minute. Follow-ups are faster. |
-| Random reboots or freezes | Usually power: use a 5 V 3 A supply (Nano 2GB) or the kit's own. Check `free -h`; the desktop should be off on small boards. |
+| Random reboots or freezes | Usually power: use a 5 V 3 A supply (Nano 2GB) or the kit's own. Check `free -h`; the desktop should be off on small boards. What the previous boot logged: `journalctl -b -1 -n 200`. |
+| The board froze: power light on, but no Wi-Fi, no SSH, no page | With `06-always-on.sh` it gets itself out within about 10 minutes: the memory guard frees RAM (or reboots), the network watch restarts Wi-Fi and then reboots, the hardware watchdog resets a hung kernel. Without it, or if it does not come back: unplug the power for 10 s and plug it in again. Afterwards, see what happened: `journalctl -b -1 -t nano-memguard -t nano-netwatch` and `journalctl -b -1 -k \| grep -iE 'killed process\|out of memory\|oops\|panic\|rtl'`. |
+| Turn the watchdogs off | All of it: `./06-always-on.sh --uninstall`. One part: `MEMGUARD=off`, `NETWATCH=off`, `NETWATCH_REBOOT_AFTER=0` or `WATCHDOG_SEC=0` in `nano-chat.conf`, then `./06-always-on.sh` again. |
+| The network watch restarts Wi-Fi although it works | Your router does not answer ping: set `NETWATCH_TARGET` to another device on your network that does. Log: `journalctl -t nano-netwatch`. |
+| `soctherm: OC ALARM` in the kernel log | The board draws more current than its supply allows, so it slows itself down (over-current throttling). Harmless, but use a good 5 V 3 A USB-C supply (Nano 2GB) or 5 V 4 A barrel jack (Nano 4GB), and a short cable. Normal during builds and benchmarks; frequent during chats means a weak supply. |
 | The llama.cpp build fails | Out of memory: set `JOBS=1` in `nano-chat.conf`. Odd CPU errors: `GGML_NATIVE=OFF`. The log is `~/src/llama-build.log`. A failed CUDA build falls back to the CPU and keeps its log as `~/src/llama-build-cuda-failed.log`. |
 | Downloads fail with certificate errors | The clock is wrong: `date`, then `sudo timedatectl set-ntp true`. |
 | Scripts misread numbers (`1,9G`) | A non-English locale. Set `LANG=en_US.UTF-8` in `/etc/default/locale` and reboot. |
@@ -261,6 +287,12 @@ Things that cost time on the first board, so they don't cost you:
   `--cache-ram 0`.
 - **A current CPU build beats an old GPU build** on the Nano: new models need a new
   llama.cpp, and writing text is limited by memory speed, not by the GPU.
+- **The board froze for hours with the power light on**: an experiment pinned most of the
+  RAM as GPU memory. With 9 GB of swap free, the kernel swapped everything else out instead
+  of killing anything, the USB Wi-Fi driver failed to get memory and never recovered, and
+  USB networking did not come up either. The kernel's OOM killer never ran. Now the memory
+  guard acts on low free RAM alone, and the network watch reboots a board whose Wi-Fi is
+  gone (`06-always-on.sh`).
 
 ## Credits and license
 

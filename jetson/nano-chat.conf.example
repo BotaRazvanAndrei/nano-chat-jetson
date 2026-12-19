@@ -1,4 +1,4 @@
-# nano-chat.conf - your own settings for the setup scripts (02..05).
+# nano-chat.conf - your own settings for the setup scripts (02..06).
 #
 # Copy this file to nano-chat.conf in the same folder and uncomment what you want
 # to change. Anything left out comes from the board profile, chosen by RAM size.
@@ -6,7 +6,8 @@
 # Environment variables with the same names win over this file, for one run:
 #   CTX_SIZE=8192 ./05-services.sh
 # After a change, run the step it affects again (05-services.sh for anything that
-# llama-server or the app uses; 04-models.sh for MODELS; 03 for build settings).
+# llama-server or the app uses; 04-models.sh for MODELS; 03 for build settings;
+# 06-always-on.sh for the always-on settings).
 #
 # This file is plain bash, read with "source". Keep it to KEY=value lines.
 
@@ -74,3 +75,32 @@
 #LOWMEM=1
 # GPU architecture for the CUDA build: 72 Xavier, 87 Orin (detected).
 #CUDA_ARCH=87
+
+# --- Always on (06-always-on.sh) ---------------------------------------------
+# Hardware watchdog: reset the board if the kernel or systemd hangs this many
+# seconds. 0 = off (fully off after the next reboot).
+#WATCHDOG_SEC=20
+# Reboot this many seconds after a kernel panic or oops. 0 = leave the kernel as it
+# is. A board that already reboots after a panic (kernel.panic > 0) keeps its value.
+#PANIC_REBOOT_SEC=10
+# Memory guard: when free RAM (MemAvailable) stays below MEMGUARD_MIN_MB for
+# MEMGUARD_SEC seconds, the kernel kills a model process (llama-server reloads it).
+# After MEMGUARD_REBOOT_AFTER kills in 10 minutes that did not help: reboot (0 = never).
+# Default threshold: 5% of RAM (99 MB on the Nano 2GB). Check what your board sees
+# in normal use with: nano-memguard --report
+#MEMGUARD=on
+#MEMGUARD_MIN_MB=99
+#MEMGUARD_SEC=10
+#MEMGUARD_REBOOT_AFTER=3
+# Network watch, once a minute: ping the router (gateway) or another address that
+# always answers. After NETWATCH_RESTART_AFTER failed checks in a row: Wi-Fi off and
+# on, then NetworkManager restarted; after NETWATCH_REBOOT_AFTER: reboot (0 = never;
+# at most once an hour). The chat app is restarted after NETWATCH_APP_AFTER failed
+# checks (0 = don't check it).
+#NETWATCH=on
+#NETWATCH_TARGET=gateway
+#NETWATCH_RESTART_AFTER=3
+#NETWATCH_REBOOT_AFTER=10
+#NETWATCH_APP_AFTER=3
+# The journal is kept on disk (journalctl -b -1 shows the previous boot), up to this size.
+#JOURNAL_MAX_MB=64

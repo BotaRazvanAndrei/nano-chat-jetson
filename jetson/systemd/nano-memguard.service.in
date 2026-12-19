@@ -1,0 +1,34 @@
+# Template: 06-always-on.sh replaces the @...@ values and installs this as
+# /etc/systemd/system/nano-memguard.service. Edit the template, not the copy.
+#
+# Memory guard (jetson/bin/nano-memguard): when free RAM stays near zero, the
+# kernel kills a model process before the board thrashes into a livelock.
+# Runs as root: only root may write /proc/sysrq-trigger. Logs: journalctl -t nano-memguard
+# Numbers and thresholds: nano-memguard --report
+[Unit]
+Description=Nano Chat memory guard (frees RAM before the board locks up)
+# Restart=always without a limit: the guard must never stay down.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# -I -S: no user site, no site-packages; standard library only.
+ExecStart=/usr/bin/python3 -I -S /usr/local/sbin/nano-memguard
+Environment=NANO_MEMGUARD_MIN_MB=@MEMGUARD_MIN_MB@
+Environment=NANO_MEMGUARD_SEC=@MEMGUARD_SEC@
+Environment=NANO_MEMGUARD_REBOOT_AFTER=@MEMGUARD_REBOOT_AFTER@
+# C locale: glibc maps no locale archive, which mlockall would lock in RAM too.
+Environment=LANG=C
+Environment=LC_ALL=C
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+SyslogIdentifier=nano-memguard
+Restart=always
+RestartSec=2
+# Never the OOM killer's choice, and first in line for the CPU.
+OOMScoreAdjust=-1000
+Nice=-10
+LimitMEMLOCK=infinity
+
+[Install]
+WantedBy=multi-user.target
