@@ -2160,6 +2160,8 @@ WARM_MAX_LOAD = 1.5      # 1-min load average above this: something else is usin
 WARM_LOAD_MB = 1300      # MemAvailable needed to load a model that is not in memory
 WARM_TIMEOUT = 900
 WARM_MODEL_FILE = os.path.join(HOME, ".warm-model")   # model of the last chat (survives restarts)
+WARM_PAUSE_FILE = os.path.join(HOME, ".warm-pause")   # a benchmark or test touches it: wait
+WARM_PAUSE_MAX = 3 * 3600  # s: an older pause file is ignored (left behind by a crashed script)
 WARM = {"model": None, "task": None, "sys": None, "last": 0.0, "conn": None, "cancel": False,
         "slots": True, "retry": 0.0}
 WARM_LOCK = threading.Lock()
@@ -2197,6 +2199,15 @@ def _mem_available_mb():
     except (IOError, OSError, ValueError):
         pass
     return 0
+
+
+def _warm_paused():
+    """Another program (the GPU benchmarks in gpu-nano/bench) asked the warm start to wait: it
+    unloads the model and measures, and a warm-up reloading it would end the measurement."""
+    try:
+        return time.time() - os.path.getmtime(WARM_PAUSE_FILE) < WARM_PAUSE_MAX
+    except OSError:
+        return False
 
 
 def _compaction_running():
@@ -2283,7 +2294,7 @@ def warm_check():
     if GEN_LOCK.locked() or CURRENT[0] is not None:
         return None
     idle = time.time() - WARM["last"]
-    if idle < WARM_IDLE or _compaction_running():
+    if idle < WARM_IDLE or _compaction_running() or _warm_paused():
         return None
     try:
         if os.getloadavg()[0] > WARM_MAX_LOAD:
