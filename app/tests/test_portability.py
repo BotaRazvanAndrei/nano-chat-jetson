@@ -166,7 +166,7 @@ def tearDownModule():
 
 
 class SystemPrompt(unittest.TestCase):
-    """Real board, 2026-12-19: with core.md lines like "My name is Razvan" first in the
+    """Real board, 2026-12-19: with core.md lines like "My name is <name>" first in the
     system prompt, LFM2.5-VL 450M greeted as the user or recited its instructions."""
 
     def test_notes_come_after_the_identity(self):

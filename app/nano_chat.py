@@ -72,7 +72,7 @@ MODELS = OrderedDict([
 # (plus the default model if it is another one).
 BASE_MODELS = ("qwen3.5-0.8b", "lfm2.5-vl-450m", "qwen3.5-2b-text")
 # Models too small to be given the user's notes (core.md): LFM2.5-VL 450M, given any
-# notes about the user, at times answered as the user ("I am Razvan ..."), even with the
+# notes about the user, at times answered as the user ("I am <name> ..."), even with the
 # notes framed as the user's and in the third person (tested on the Nano 2GB). It still
 # gets recall and web results in the message; only the standing notes are left out.
 NO_NOTES_MODELS = ("lfm2.5-vl-450m",)
@@ -181,7 +181,7 @@ def nano_timing(text):
 # The system prompt: who the assistant is, then the user's notes (core.md), then how to
 # answer. core.md is written by and about the user, often in the first person ("My name
 # is ..."), and a tiny model (LFM2.5-VL 450M on the Nano 2GB) that met those lines first
-# took them as its own identity ("I am Razvan ...") or recited the instructions as its
+# took them as its own identity ("I am <name> ...") or recited the instructions as its
 # greeting. So the identity comes first and the notes are framed as the user's.
 IDENTITY = (
     "You are Nano, a private AI assistant running on a small computer (%s %s) "
