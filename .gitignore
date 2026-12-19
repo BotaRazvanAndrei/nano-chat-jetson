@@ -1,0 +1,31 @@
+# JetPack SD card images and other big downloads (never commit these)
+image/
+*.zip
+*.img
+*.iso
+*.gguf
+
+# Python
+__pycache__/
+*.pyc
+
+# Your own data, if you copy it off the board (chats, memory, photos)
+memory/
+chats/
+photos/
+*.db
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Local settings for your board
+jetson/nano-chat.conf
+*.local
+.env
+
+# Editors and OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*~

@@ -1,0 +1,15 @@
+# Installed as-is by 05-services.sh to /etc/systemd/system/nano-compact.timer.
+# Nightly memory compaction at 03:00 local time (the time zone set in the
+# first-boot wizard). Persistent=true: if the Jetson was off at 03:00, it runs
+# once at the next boot.
+[Unit]
+Description=Nightly Nano Chat memory compaction at 03:00
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+Persistent=true
+AccuracySec=1min
+Unit=nano-compact.service
+
+[Install]
+WantedBy=timers.target

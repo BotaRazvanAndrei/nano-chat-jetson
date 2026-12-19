@@ -1,0 +1,36 @@
+# Template: 05-services.sh replaces the @...@ values and installs this as
+# /etc/systemd/system/nano-compact.service. Edit the template, not the copy.
+#
+# One compaction run of the memory (docs/MEMORY.md). Started by
+# nano-compact.timer every night; run it by hand with:
+#   sudo systemctl start nano-compact.service; journalctl -u nano-compact -f
+[Unit]
+Description=Nano Chat memory compaction
+After=network.target llama-server.service
+Wants=llama-server.service
+
+[Service]
+Type=oneshot
+User=@USER@
+Group=@GROUP@
+WorkingDirectory=@NANO_HOME@
+Environment=HOME=@HOME@
+Environment=LLAMA_URL=@LLAMA_URL@
+Environment=NANO_PORT=@NANO_PORT@
+Environment=NANO_HOME=@NANO_HOME@
+# The board profile (jetson/profile.sh): the model that writes the memory, and the
+# llama-server context size. Nano 2GB: qwen3.5-2b-text and 4096, compact.py's defaults.
+Environment=NANO_COMPACT_MODEL=@COMPACT_MODEL@
+Environment=NANO_CONTEXT_TOKENS=@CTX_SIZE@
+Environment=LANG=C.UTF-8
+Environment=LC_ALL=C.UTF-8
+Environment=PYTHONIOENCODING=utf-8
+Environment=PYTHONUNBUFFERED=1
+Environment="GIT_AUTHOR_NAME=Nano Chat"
+Environment=GIT_AUTHOR_EMAIL=nano-chat@localhost
+Environment="GIT_COMMITTER_NAME=Nano Chat"
+Environment=GIT_COMMITTER_EMAIL=nano-chat@localhost
+ExecStart=/usr/bin/python3 @NANO_HOME@/compact.py
+# On a Nano 2GB the 2B model writes 1-2 words/s; give it time, but not forever.
+TimeoutStartSec=5h
+NoNewPrivileges=yes

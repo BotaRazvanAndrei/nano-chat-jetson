@@ -1,0 +1,76 @@
+# nano-chat.conf - your own settings for the setup scripts (02..05).
+#
+# Copy this file to nano-chat.conf in the same folder and uncomment what you want
+# to change. Anything left out comes from the board profile, chosen by RAM size.
+# See what the scripts will use with:   ./profile.sh
+# Environment variables with the same names win over this file, for one run:
+#   CTX_SIZE=8192 ./05-services.sh
+# After a change, run the step it affects again (05-services.sh for anything that
+# llama-server or the app uses; 04-models.sh for MODELS; 03 for build settings).
+#
+# This file is plain bash, read with "source". Keep it to KEY=value lines.
+
+# --- Profile ---------------------------------------------------------------
+# auto (by RAM) | 2gb | 4gb | 8gb | 16gb | 32gb
+#PROFILE=auto
+
+# --- Models ----------------------------------------------------------------
+# Space-separated names from the catalog in board.sh (docs/MODELS.md lists them):
+#   qwen3.5-0.8b lfm2.5-vl-450m qwen3.5-2b-text lfm2.5-vl-1.6b qwen3.5-4b
+#   qwen3.5-9b qwen3.5-35b-a3b
+# Keep qwen3.5-0.8b, lfm2.5-vl-450m and qwen3.5-2b-text: the app knows them by name.
+#MODELS="qwen3.5-0.8b lfm2.5-vl-450m qwen3.5-2b-text qwen3.5-4b"
+# The model a new chat starts with, and the one the nightly memory job uses.
+#DEFAULT_MODEL=qwen3.5-0.8b
+#COMPACT_MODEL=qwen3.5-2b-text
+# Where the models live (an NVMe SSD is a good place on big boards).
+#MODELS_DIR=/home/<user>/models
+
+# --- llama-server ----------------------------------------------------------
+# Context in tokens: memory + chat + search results + photo + the answer.
+#CTX_SIZE=4096
+# CPU threads (default: all cores; 4 on a Nano).
+#THREADS=4
+# Layers on the GPU: auto (all of them with a CUDA build, 0 with a CPU build) or a number.
+#GPU_LAYERS=auto
+# Prompt cache in RAM, MiB. 0 on small boards; it would swap.
+#CACHE_RAM=0
+# Max tokens for one photo (more = finer detail, slower, more context used).
+#IMAGE_MAX_TOKENS=384
+# Models kept in RAM at the same time.
+#MODELS_MAX=1
+# Anything else for llama-server, added at the end of its command line.
+#EXTRA_LLAMA_ARGS="--flash-attn on"
+
+# --- Ports -----------------------------------------------------------------
+#NANO_PORT=8000      # the chat page, on all network interfaces
+#LLAMA_PORT=8080     # llama-server, on 127.0.0.1 only
+
+# --- System (02-system.sh) -------------------------------------------------
+# 1: boot to the text console (frees RAM). 0: leave the desktop as it is.
+# Default: 1 below 16 GB, 0 from 16 GB up.
+#DISABLE_DESKTOP=1
+# 1: switch off Docker, printing, Bluetooth, modem and crash-report services.
+# Default: same as DISABLE_DESKTOP.
+#TRIM_SERVICES=1
+# max (the board's MAXN mode, if it has one) | keep | a mode number
+# (the POWER_MODEL ID=... lines in /etc/nvpmodel.conf; the current one: sudo nvpmodel -q)
+#POWER_MODE=max
+# Swap file size in GiB (mostly for compiling).
+#SWAP_GB=8
+# keep | off: the compressed RAM swap JetPack ships with.
+#ZRAM=keep
+# off | keep: Wi-Fi power saving.
+#WIFI_POWERSAVE=off
+
+# --- Build (03-build-llama.sh) ---------------------------------------------
+# auto (CUDA on JetPack 5/6, CPU on JetPack 4) | cpu | cuda
+#BUILD=auto
+# Parallel compile jobs. More jobs need more RAM.
+#JOBS=2
+# ON: tune for this CPU. OFF: plain armv8-a (if the native build fails).
+#GGML_NATIVE=ON
+# 1: gcc uses less RAM (slower). For 2 and 4 GB boards.
+#LOWMEM=1
+# GPU architecture for the CUDA build: 72 Xavier, 87 Orin (detected).
+#CUDA_ARCH=87

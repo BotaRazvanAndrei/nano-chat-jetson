@@ -1,0 +1,29 @@
+# Template: 05-services.sh replaces the @...@ values and installs this as
+# /etc/systemd/system/llama-server.service. Edit the template, not the copy.
+#
+# llama.cpp in router mode: no model at start; each request names a model from
+# @MODELS_DIR@ and the router loads it, unloading the least recently used one
+# (--models-max). Listens on 127.0.0.1 only; Nano Chat is the public side.
+# The arguments come from the board profile: jetson/profile.sh shows them, and
+# jetson/nano-chat.conf changes them (then run 05-services.sh again).
+[Unit]
+Description=llama.cpp router (llama-server) for Nano Chat
+After=network.target
+
+[Service]
+Type=simple
+User=@USER@
+Group=@GROUP@
+WorkingDirectory=@HOME@
+Environment=HOME=@HOME@
+ExecStart=@LLAMA_BIN@ @LLAMA_ARGS@
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+# If RAM runs out, the kernel kills a model process before sshd or Nano Chat.
+# The model processes inherit this value; the router reloads on the next request.
+OOMScoreAdjust=500
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

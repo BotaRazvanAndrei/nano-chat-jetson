@@ -1,0 +1,2387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#212121">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Nano">
+<meta name="referrer" content="no-referrer">
+<title>Nano Chat</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2310a37f'/%3E%3Cpath d='M9 22V10l14 12V10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{
+  --bg:#ffffff;--fg:#0d0d0d;--muted:#6b6b76;--soft:#f3f3f3;--soft2:#e6e6e6;--line:#e3e3e3;
+  --side:#f9f9f9;--accent:#10a37f;--danger:#c93838;--warn:#9a5b00;--link:#0b62c4;
+  --code-bg:#f7f7f7;--composer:#ffffff;--shadow:0 0 0 1px rgba(0,0,0,.07),0 6px 20px rgba(0,0,0,.06);
+  --sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);
+  --sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px);
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#212121;--fg:#ececec;--muted:#a4a4ad;--soft:#303030;--soft2:#3d3d3d;--line:#3a3a3a;
+  --side:#171717;--accent:#1fc7a0;--danger:#ff7676;--warn:#f2b84b;--link:#8cc2ff;
+  --code-bg:#181818;--composer:#303030;--shadow:0 0 0 1px rgba(255,255,255,.06);
+}}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--fg)}
+body{font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Ubuntu,"Helvetica Neue",Arial,sans-serif;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
+/* no double-tap zoom on controls (Safari zooms on a quick second tap of Send/Stop) */
+button,a,select,label,.pill,.tip{touch-action:manipulation}
+button,select,textarea,input{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0;margin:0}
+svg{display:block}
+#app{position:fixed;left:0;right:0;top:0;height:100%;display:flex;overflow:hidden;background:var(--bg)}
+
+/* sidebar */
+#side{width:272px;flex:none;background:var(--side);display:flex;flex-direction:column;border-right:1px solid var(--line);padding-top:var(--sat);padding-left:var(--sal)}
+.side-top{display:flex;align-items:center;gap:4px;padding:8px 10px}
+.side-new,.side-item{flex:1;width:100%;display:flex;align-items:center;gap:10px;height:44px;padding:0 12px;border-radius:12px;font-weight:600;text-align:left}
+.side-new:hover,.side-item:hover,.chat-row:hover,.side-item.active{background:var(--soft2)}
+.side-list{flex:1;overflow-y:auto;padding:0 10px 10px;-webkit-overflow-scrolling:touch}
+.side-label{font-size:12px;color:var(--muted);padding:14px 10px 6px;font-weight:600;letter-spacing:.02em}
+details>summary.side-label{cursor:pointer;list-style:none}
+details>summary.side-label::-webkit-details-marker{display:none}
+details>summary.side-label::before{content:"\25B8  "}
+details[open]>summary.side-label::before{content:"\25BE  "}
+.side-note{font-size:12px;color:var(--muted);padding:2px 10px 8px}
+.side-empty{font-size:14px;color:var(--muted);padding:16px 10px}
+/* long-press a row to delete it: no iOS callout/selection, light feedback while pressing */
+.chat-row{display:flex;align-items:center;border-radius:10px;min-height:48px;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;transition:background .15s,transform .15s}
+.chat-row.active{background:var(--soft2)}
+.chat-row.pressing{background:var(--soft2);transform:scale(.98);transition-delay:.1s}
+.chat-open{flex:1;min-width:0;text-align:left;padding:6px 10px;align-self:stretch}
+.chat-open .t{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:15px}
+.chat-open .d{display:block;font-size:12px;color:var(--muted)}
+.row-busy{width:44px;height:44px;display:grid;place-items:center;flex:none}
+.row-busy .spin{width:14px;height:14px}
+@media (prefers-reduced-motion:reduce){.row-busy .spin{animation:none;border:0;width:8px;height:8px;background:var(--accent)}}
+.side-hint{font-size:12px;color:var(--muted);padding:14px 10px 4px;text-align:center}
+.side-bottom{border-top:1px solid var(--line);padding:8px 10px calc(8px + var(--sab))}
+body.kb .side-bottom{padding-bottom:8px}
+.dot{width:8px;height:8px;border-radius:50%;background:#a0a0a8;flex:none}
+.dot.ok{background:#22a06b}.dot.off{background:var(--danger)}
+#scrim{display:none}
+@media (max-width:899px){
+  /* closed: no shadow and hidden once slid out (its 30 px shadow used to show as a grey strip
+     at the left edge in light mode, and hidden it can't be reached with Tab/VoiceOver) */
+  #side{position:absolute;z-index:30;top:0;bottom:0;left:0;width:min(300px,86vw);transform:translateX(-104%);visibility:hidden;transition:transform .22s ease,box-shadow .22s ease,visibility 0s linear .22s}
+  #app.side-open #side{transform:none;visibility:visible;box-shadow:0 0 30px rgba(0,0,0,.2);transition:transform .22s ease,box-shadow .22s ease,visibility 0s}
+  #scrim{display:block;position:absolute;left:0;top:0;right:0;bottom:0;z-index:20;background:rgba(0,0,0,.38);opacity:0;pointer-events:none;transition:opacity .2s}
+  #app.side-open #scrim{opacity:1;pointer-events:auto}
+}
+@media (min-width:900px){.mobile-only{display:none!important}#main{--sal:0px}}
+
+/* main + header */
+#main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+#top{flex:none;display:flex;align-items:center;gap:4px;padding:calc(6px + var(--sat)) calc(8px + var(--sar)) 6px calc(8px + var(--sal));min-height:56px}
+.top-center{flex:1;display:flex;justify-content:center;min-width:0}
+@media (min-width:900px){.top-center{justify-content:flex-start}}
+.icon-btn{width:44px;height:44px;display:grid;place-items:center;border-radius:12px;flex:none}
+.icon-btn:hover{background:var(--soft)}
+.icon-btn[aria-disabled=true]{opacity:.35}
+.model-pill{position:relative;display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 12px;border-radius:12px;font-weight:600;font-size:17px;max-width:100%;cursor:pointer}
+.model-pill:hover{background:var(--soft)}
+.model-pill select{position:absolute;left:0;top:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px;-webkit-appearance:none;appearance:none}
+.model-pill svg{color:var(--muted);flex:none}
+#modelName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top-title{font-weight:600;font-size:17px;padding:0 12px;line-height:44px}
+
+/* thread */
+.view{flex:1;min-height:0;display:flex;flex-direction:column}
+#scroller{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+#thread{max-width:780px;margin:0 auto;padding:4px calc(16px + var(--sar)) 28px calc(16px + var(--sal))}
+.msg{margin:20px 0}
+.msg.user{display:flex;flex-direction:column;align-items:flex-end}
+.bubble{background:var(--soft);border-radius:20px;padding:10px 16px;max-width:85%;white-space:pre-wrap;overflow-wrap:anywhere}
+/* fixed height, so the thread doesn't jump when the photo arrives; wide/tall photos are cropped (tap for all of it) */
+.bubble.ph{padding:6px}
+.bubble.ph .bt{padding:6px 10px 4px}
+.thumb{display:block;border-radius:15px;cursor:zoom-in;max-width:100%}
+.bubble img{display:block;height:180px;width:auto;min-width:120px;max-width:100%;object-fit:cover;border-radius:15px;background:var(--soft2)}
+.bubble.ph .chip{margin:4px 10px 0}
+@media (max-height:500px){.bubble img{height:120px;min-width:90px}}
+.msg.fresh{animation:msgIn .24s ease-out both}
+@keyframes msgIn{from{opacity:0;transform:translateY(6px)}}
+.chip{display:flex;width:max-content;align-items:center;gap:6px;font-size:13px;color:var(--muted);margin-bottom:4px}
+.chip+br{display:none}
+.status{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:15px;min-height:28px}
+.status .st{flex:1;min-width:0}
+.status .secs{white-space:nowrap}
+.spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--soft2);border-top-color:var(--accent);animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.status button{color:var(--fg);text-decoration:underline;font-size:14px;padding:8px;flex:none}
+.notice{font-size:13.5px;color:var(--warn);margin:2px 0 8px}
+.err{background:rgba(201,56,56,.09);color:var(--danger);border-radius:12px;padding:10px 14px;margin-top:8px;font-size:15px}
+.err button{margin-left:10px;text-decoration:underline;color:inherit;font-weight:600;padding:6px 2px}
+.sysnote{text-align:center;font-size:13px;color:var(--muted);margin:18px 0}
+
+/* markdown */
+.md{overflow-wrap:anywhere}
+.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
+.md p{margin:0 0 .75em}
+.md ul,.md ol{margin:0 0 .75em;padding-left:1.5em}
+.md li{margin:.25em 0}
+.md li>ul,.md li>ol{margin:.25em 0}
+.md h3,.md h4,.md h5,.md h6{margin:1.1em 0 .45em;line-height:1.35}
+.md h3{font-size:1.2em}.md h4{font-size:1.08em}.md h5,.md h6{font-size:1em}
+.md code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:.875em;background:var(--soft);padding:.12em .38em;border-radius:6px}
+.md pre{background:var(--code-bg);border:1px solid var(--line);border-radius:12px;padding:12px 14px;overflow-x:auto;margin:0 0 .9em;font-size:14px;line-height:1.5;-webkit-overflow-scrolling:touch}
+.md pre code{background:none;padding:0;font-size:inherit;white-space:pre;overflow-wrap:normal}
+.md a{color:var(--link)}
+.md blockquote{margin:0 0 .75em;padding:.1em 0 .1em 1em;border-left:3px solid var(--soft2);color:var(--muted)}
+.md hr{border:0;border-top:1px solid var(--line);margin:1.1em 0}
+.md .tw{overflow-x:auto;margin:0 0 .9em}
+.md table{border-collapse:collapse;font-size:15px}
+.md th,.md td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+.md th{background:var(--soft)}
+a.cite{display:inline-block;min-width:1.45em;padding:0 .35em;margin:0 1px;font-size:.72em;line-height:1.6;text-align:center;border-radius:6px;background:var(--soft2);color:var(--fg);text-decoration:none;vertical-align:.18em}
+.memnote{display:flex;gap:10px;background:var(--soft);border-radius:16px;padding:12px 16px}
+.memnote>svg{flex:none;margin-top:3px;color:var(--accent)}
+.memnote>div{min-width:0;flex:1}
+.sources{margin-top:12px;padding-top:8px;border-top:1px solid var(--line)}
+.sources h6{margin:0 0 4px;font-size:12px;color:var(--muted);font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+/* source cards: [n] title, domain, price; the whole card opens the page in a new tab */
+.src-list{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin-top:6px}
+.src-card{display:flex;min-width:0;gap:10px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);border-radius:12px;text-decoration:none;color:var(--fg);background:var(--bg);transition:background-color .15s,transform .15s}
+.src-card:hover{background:var(--soft)}
+.src-card:active{transform:scale(.99);background:var(--soft)}
+.src-card:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.src-n{flex:none;min-width:1.7em;height:1.7em;padding:0 .3em;border-radius:7px;background:var(--soft2);font-size:12px;line-height:1.7em;text-align:center;font-weight:600}
+.src-b{flex:1;min-width:0}
+.src-t{display:block;font-size:14px;line-height:1.35;color:var(--link);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.src-m{display:flex;flex-wrap:wrap;gap:2px 8px;font-size:12px;line-height:1.4;color:var(--muted);margin-top:2px}
+.src-p{color:var(--fg);font-weight:600}
+/* web research: live progress (photo, queries, pages being read) above the answer, then a one-line summary */
+.research{margin:0 0 10px;font-size:13px;color:var(--muted)}
+.rs-item{color:var(--fg);margin:0 0 4px;font-size:13.5px}
+.rs-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0}
+.rs-q{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:3px 10px;border-radius:999px;background:var(--soft);color:var(--fg);font-size:12.5px;line-height:1.45}
+.rs-q span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rs-q svg{flex:none;color:var(--muted)}
+.rs-d{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;border:1px solid var(--line);font-size:12.5px;line-height:1.45;max-width:100%}
+.rs-d span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rs-d i{width:7px;height:7px;border-radius:50%;background:var(--soft2);flex:none}
+.rs-d.reading{color:var(--muted)}
+.rs-d.reading i{background:none;box-shadow:inset 0 0 0 1.5px var(--accent);animation:rsPulse 1s ease-in-out infinite}
+.rs-d.ok i{background:var(--accent)}
+.rs-d.failed{opacity:.7}
+.rs-d.failed span{text-decoration:line-through}
+.rs-d.failed i{background:var(--danger)}
+.rs-sum{display:flex;align-items:center;gap:7px;line-height:1.35}
+.rs-sum svg{flex:none;color:var(--accent)}
+.research.in{animation:rcIn .26s ease-out both}
+@keyframes rsPulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.rs-d.reading i{animation:none}.research.in{animation:none}}
+.msg.user .bubble a{color:inherit;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
+/* recall: "Searched N earlier chats" and a card per chat used, above the answer; tap opens it */
+.recall{margin:0 0 12px}
+.rc-head{display:flex;align-items:center;gap:7px;font-size:13.5px;line-height:1.35;color:var(--muted);min-height:24px}
+.rc-head svg{flex:none;color:var(--accent)}
+.rc-head b{font-weight:600;color:var(--fg)}
+.rc-cards{display:flex;gap:8px;overflow-x:auto;margin:7px calc(-16px - var(--sal)) 0;padding:2px calc(16px + var(--sal)) 4px;scroll-snap-type:x proximity;scroll-padding:0 16px;-webkit-overflow-scrolling:touch;scrollbar-width:none;overscroll-behavior-x:contain}
+.rc-cards::-webkit-scrollbar{display:none}
+.rc-card{flex:none;width:min(248px,72vw);scroll-snap-align:start;text-align:left;border:1px solid var(--line);border-radius:14px;padding:9px 12px 10px;background:var(--bg);transition:background-color .15s,transform .15s,border-color .15s}
+.rc-card:only-child{width:auto;flex:0 1 auto;max-width:100%}
+.rc-card:hover{background:var(--soft)}
+.rc-card:active{transform:scale(.98);background:var(--soft)}
+.rc-card:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.rc-t{display:flex;align-items:baseline;gap:8px;min-width:0}
+.rc-t b{flex:1;min-width:0;font-size:14px;font-weight:600;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rc-t span{flex:none;font-size:12px;color:var(--muted);white-space:nowrap}
+.rc-s{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13px;line-height:1.4;color:var(--muted);margin-top:3px;overflow-wrap:anywhere}
+.recall.in{animation:rcIn .26s ease-out both}
+.recall.in .rc-card{animation:rcCard .34s cubic-bezier(.2,.8,.2,1) both}
+.recall.in .rc-card:nth-child(2){animation-delay:.06s}
+.recall.in .rc-card:nth-child(3){animation-delay:.12s}
+@keyframes rcIn{from{opacity:0;transform:translateY(4px)}}
+@keyframes rcCard{from{opacity:0;transform:translateX(12px)}}
+.meta{display:flex;align-items:center;gap:2px;flex-wrap:wrap;margin-top:4px;font-size:12.5px;color:var(--muted)}
+.meta .icon-btn{width:36px;height:36px;color:var(--muted);margin-left:-8px}
+.meta span{padding:0 2px;flex:1 1 0;min-width:0}
+
+/* empty state */
+#empty{text-align:center;padding:14vh 8px 0;color:var(--muted)}
+#empty h1{font-size:27px;line-height:1.25;color:var(--fg);margin:0 0 8px;font-weight:600}
+#empty p{margin:0;font-size:15px}
+.tips{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:22px}
+.tip{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:999px;padding:0 16px;height:44px;font-size:14px;color:var(--fg)}
+.tip:hover{background:var(--soft)}
+.tip svg{color:var(--muted)}
+/* landscape phone: all four tips in view above the composer */
+@media (max-height:500px){#empty{padding-top:5vh}#empty h1{font-size:23px;margin-bottom:4px}.tips{margin-top:14px;gap:6px}.tip{height:38px;padding:0 13px;gap:7px;font-size:13.5px}}
+
+/* composer */
+#composerWrap{flex:none;padding:0 calc(12px + var(--sar)) calc(6px + var(--sab)) calc(12px + var(--sal))}
+body.kb #composerWrap{padding-bottom:6px}
+#composer{max-width:780px;margin:0 auto;background:var(--composer);border-radius:26px;box-shadow:var(--shadow);padding:8px}
+#input{display:block;width:100%;border:0;outline:0;resize:none;background:transparent;padding:6px 10px 4px;max-height:200px;line-height:1.5;font-size:16px}
+#input::placeholder{color:var(--muted)}
+.crow{display:flex;align-items:center;gap:4px}
+.spacer{flex:1}
+.pill{display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);font-size:14px;color:var(--muted);transition:color .18s,border-color .18s,background-color .18s}
+.pill[aria-pressed=true]{color:var(--accent);border-color:var(--accent);background:rgba(16,163,127,.09)}
+/* Recall: one message only; its clock "winds back" once when switched on */
+#recallBtn[aria-pressed=true] svg{animation:rcWind .45s cubic-bezier(.2,.8,.2,1)}
+@keyframes rcWind{from{transform:rotate(-140deg)}}
+@media (max-width:359px){.pill{padding:0 10px;gap:4px}}
+.send{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--fg);color:var(--bg);flex:none}
+.send:disabled{opacity:.25;cursor:default}
+#hint{max-width:780px;margin:6px auto 0;text-align:center;font-size:12px;line-height:1.4;color:var(--muted);min-height:17px;padding:0 8px}
+#hint.warn{color:var(--warn)}
+#photoPrev{display:flex;align-items:center;gap:10px;padding:2px 2px 8px}
+#photoPrev img{width:56px;height:56px;object-fit:cover;border-radius:12px;flex:none}
+.pmeta{flex:1;min-width:0;font-size:13px;color:var(--muted);display:flex;flex-direction:column;line-height:1.4}
+.pmeta b{color:var(--fg);font-weight:600}
+
+/* memory */
+.mem-inner{flex:1;min-height:0;display:flex;flex-direction:column;max-width:780px;width:100%;margin:0 auto;padding:4px calc(16px + var(--sar)) calc(10px + var(--sab)) calc(16px + var(--sal))}
+body.kb .mem-inner{padding-bottom:10px}
+/* keyboard open: keep Reload/Save on screen (on a small phone the help text + 160px box pushed them under the keyboard) */
+body.kb .mem-help{display:none}
+body.kb #memText{min-height:48px}
+.mem-help{font-size:14px;color:var(--muted);margin:0 0 10px;line-height:1.5}
+.mem-help code{font-size:.92em;background:var(--soft);padding:.05em .35em;border-radius:5px}
+#memText{flex:1;min-height:160px;width:100%;resize:none;border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:var(--composer);font:16px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;outline:none;-webkit-overflow-scrolling:touch}
+#memText:focus{border-color:var(--accent)}
+.mem-bar{display:flex;align-items:center;gap:8px;padding-top:10px;font-size:13px;color:var(--muted)}
+.mem-bar #memCount{flex:1;min-width:0}
+#memCount.warn{color:var(--warn)}
+.btn{height:44px;padding:0 18px;border-radius:12px;border:1px solid var(--line);font-weight:600;font-size:15px;flex:none}
+.btn.primary{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.btn:disabled{opacity:.35;cursor:default}
+/* memory tabs: core.md (editable) | Chat notes (read-only browser of notes/ and index.md) */
+:root{--thumb:#ffffff;--card:#f7f7f8}
+@media (prefers-color-scheme:dark){:root{--thumb:#4a4a4c;--card:#2a2a2a}}
+.seg{position:relative;flex:none;display:grid;grid-template-columns:1fr 1fr;background:var(--soft);border-radius:12px;padding:3px;margin:2px 0 12px}
+.seg-thumb{position:absolute;top:3px;bottom:3px;left:3px;width:calc(50% - 3px);border-radius:9px;background:var(--thumb);box-shadow:0 1px 3px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.05);transition:transform .26s cubic-bezier(.2,.8,.2,1)}
+.seg[data-on=notes] .seg-thumb{transform:translateX(100%)}
+.seg button{position:relative;height:36px;border-radius:9px;font-size:14px;font-weight:600;color:var(--muted);transition:color .2s;display:flex;align-items:center;justify-content:center;gap:6px;min-width:0}
+.seg button[aria-selected=true]{color:var(--fg)}
+.seg-n{font-weight:500;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+body.kb .seg{display:none}
+.mem-pane{flex:1;min-height:0;display:flex;flex-direction:column}
+.mem-pane.in{animation:paneIn .22s ease-out both}
+@keyframes paneIn{from{opacity:0;transform:translateY(4px)}}
+#nbScroll{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;margin:0 calc(-16px - var(--sar)) 0 calc(-16px - var(--sal));padding:0 calc(16px + var(--sar)) 16px calc(16px + var(--sal))}
+.nb-row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:11px 12px 11px 14px;min-height:52px;background:var(--card);transition:background-color .15s}
+.nb-row:hover,.nb-row:active{background:var(--soft2)}
+.nb-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.nb-row>svg{flex:none;color:var(--muted);transform:rotate(-90deg);margin-right:-4px}
+.nb-ic{width:30px;height:30px;flex:none;border-radius:9px;display:grid;place-items:center;color:var(--accent);background:rgba(16,163,127,.12)}
+.nb-main{flex:1;min-width:0}
+.nb-t{display:flex;align-items:baseline;gap:8px}
+.nb-t b{flex:1;min-width:0;font-size:15px;font-weight:600;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nb-t span{flex:none;font-size:12.5px;color:var(--muted);white-space:nowrap}
+.nb-s{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13.5px;line-height:1.4;color:var(--muted);margin-top:2px;overflow-wrap:anywhere}
+.nb-group{border-radius:16px;overflow:hidden}
+.nb-group .nb-row+.nb-row{box-shadow:inset 0 1px 0 var(--line)}
+.nb-month{font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin:18px 4px 7px}
+.nb-empty{text-align:center;color:var(--muted);font-size:14.5px;line-height:1.5;padding:28px 16px 8px;max-width:440px;margin:0 auto}
+.nb-empty svg{margin:0 auto 10px;color:var(--soft2)}
+.nb-back{display:inline-flex;align-items:center;gap:2px;height:40px;padding:0 10px 0 4px;margin:0 0 4px -6px;border-radius:10px;color:var(--accent);font-size:15px;font-weight:600}
+.nb-back svg{transform:rotate(90deg)}
+.nb-back:hover{background:var(--soft)}
+#nbDetail.in,#nbList.in{animation:nbIn .24s cubic-bezier(.2,.8,.2,1) both}
+#nbList.in{animation-name:nbBack}
+@keyframes nbIn{from{opacity:0;transform:translateX(14px)}}
+@keyframes nbBack{from{opacity:0;transform:translateX(-10px)}}
+.nb-art h2{font-size:21px;line-height:1.3;margin:4px 0 4px;font-weight:650;overflow-wrap:anywhere}
+.nb-meta{font-size:13.5px;color:var(--muted);margin:0 0 12px}
+.nb-tags{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
+.nb-tag{display:inline-flex;align-items:center;height:26px;padding:0 10px;border-radius:999px;font-size:12.5px;background:var(--soft);color:var(--fg);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nb-sec{background:var(--card);border-radius:16px;padding:12px 16px;margin:0 0 10px}
+.nb-sec h6{margin:0 0 6px;font-size:12px;color:var(--muted);font-weight:600;letter-spacing:.05em;text-transform:uppercase}
+.nb-sec ul{margin:0;padding-left:1.2em;font-size:15px;line-height:1.5}
+.nb-sec li{margin:3px 0}
+.nb-rel{display:flex;flex-direction:column;gap:0;border-radius:16px;overflow:hidden;margin:0 0 10px}
+.nb-acts{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 4px}
+.nb-acts .btn{display:inline-flex;align-items:center;gap:8px}
+.nb-file{margin:10px 0 0;background:var(--code-bg);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.nb-idx .md{font-size:15px}
+.nb-idx .md h3{font-size:17px}
+.nb-idx .md h4{font-size:12px;color:var(--muted);font-weight:600;letter-spacing:.05em;text-transform:uppercase;margin:1.4em 0 .4em}
+.nb-idx .md li{margin:.45em 0}
+a.nb-ref{display:inline-block;font-size:12.5px;font-weight:600;color:var(--accent);text-decoration:none;padding:0 2px}
+/* landscape phone: a slimmer switch and back row, so more of the note shows */
+@media (max-height:500px){.seg{margin:0 0 6px}.seg button{height:30px;font-size:13.5px}.nb-back{height:34px;margin-bottom:0}.nb-art h2{margin-top:2px}}
+
+/* inside #app (sized to the visual viewport), so it stays above the keyboard and home indicator */
+#toast{position:absolute;left:50%;bottom:calc(130px + var(--sab));transform:translate(-50%,8px);background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;line-height:1.4;width:max-content;max-width:min(calc(100% - 32px - var(--sal) - var(--sar)),520px);opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:50;text-align:center}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+body.kb #toast{bottom:124px}
+/* chat actions (long-press / right-click a chat): bottom sheet on phones, inside the safe areas */
+#sheetWrap{position:absolute;left:0;top:0;right:0;bottom:0;z-index:60;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,0);transition:background-color .22s ease;padding:calc(12px + var(--sat)) calc(8px + var(--sar)) calc(8px + var(--sab)) calc(8px + var(--sal))}
+body.kb #sheetWrap{padding-bottom:8px}
+@media (min-width:900px){#sheetWrap{align-items:center}}
+#sheetWrap.open{background:rgba(0,0,0,.4)}
+.sheet{width:100%;max-width:420px;display:flex;flex-direction:column;gap:8px;opacity:0;transform:translateY(28px);transition:transform .26s cubic-bezier(.2,.8,.2,1),opacity .2s ease}
+#sheetWrap.open .sheet{opacity:1;transform:none}
+.sheet-card{background:var(--composer);border-radius:16px;overflow:hidden;box-shadow:0 8px 30px rgba(0,0,0,.18)}
+.sheet-title{padding:12px 16px 10px;font-size:13px;color:var(--muted);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-bottom:1px solid var(--line)}
+.sheet-note{padding:12px 16px;font-size:14px;line-height:1.45;color:var(--muted);text-align:center}
+.sheet-note+.sheet-btn{border-top:1px solid var(--line)}
+.sheet-btn{display:block;width:100%;min-height:52px;padding:0 16px;font-size:17px;font-weight:600;text-align:center}
+.sheet-btn:hover{background:var(--soft)}
+.sheet-btn.danger{color:var(--danger)}
+.sheet-btn:disabled{opacity:.4;cursor:default;background:none}
+/* photo viewer */
+#viewer{animation:fadeIn .18s ease-out;position:absolute;left:0;top:0;right:0;bottom:0;z-index:70;background:rgba(0,0,0,.92);display:flex;align-items:center;justify-content:center;padding:calc(12px + var(--sat)) calc(12px + var(--sar)) calc(12px + var(--sab)) calc(12px + var(--sal))}
+#viewer img{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px}
+#viewerClose{position:absolute;top:calc(6px + var(--sat));right:calc(6px + var(--sar));color:#fff}
+@keyframes fadeIn{from{opacity:0}}
+/* ---------- "How it works": live system monitor (sysmon.py, GET /api/system) ---------- */
+:root{
+  --sm-card:#f7f7f8;--sm-track:#e9e9ec;--sm-cpu:#10a37f;--sm-ram:#3b82f6;--sm-ram2:#bfd6fb;--sm-gpu:#8b5cf6;
+  --sm-ok:#1f9d62;--sm-warm:#d98a00;--sm-hot:#d93d3d;--sm-read:#3b82f6;--sm-night:#8b5cf6;--sm-other:#8a8a94;
+  --sm-glow:rgba(16,163,127,.16);--sm-glow-r:rgba(59,130,246,.16);--sm-glow-n:rgba(139,92,246,.18);--sm-glow-o:rgba(138,138,148,.16);
+}
+@media (prefers-color-scheme:dark){:root{
+  --sm-card:#2a2a2a;--sm-track:#3a3a3d;--sm-cpu:#1fc7a0;--sm-ram:#6aa5ff;--sm-ram2:#2f4b78;--sm-gpu:#b79cff;
+  --sm-ok:#3ccf91;--sm-warm:#f2b84b;--sm-hot:#ff7676;--sm-read:#7fb2ff;--sm-night:#b79cff;--sm-other:#9a9aa3;
+  --sm-glow:rgba(31,199,160,.17);--sm-glow-r:rgba(127,178,255,.17);--sm-glow-n:rgba(183,156,255,.19);--sm-glow-o:rgba(154,154,163,.15);
+}}
+#sysScroll{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.sm{max-width:1040px;margin:0 auto;padding:2px calc(16px + var(--sar)) calc(28px + var(--sab)) calc(16px + var(--sal));font-variant-numeric:tabular-nums}
+.sm-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+@media (min-width:720px){
+  .sm-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
+  .sm-col{display:grid;gap:12px;min-width:0}
+}
+@media (max-width:719px){.sm-col{display:contents}#smCardAI{order:1}#smCardV{order:2}#smCardF{order:3}#smCardA{order:4}#smCardP{order:5}#smCardM{order:6}#smCardT{order:7}}
+.sm-card{background:var(--sm-card);border-radius:20px;padding:16px 16px 14px;min-width:0}
+.sm-h{display:flex;align-items:baseline;gap:8px;margin:0 0 12px;font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.sm-h .r{margin-left:auto;font-weight:500;letter-spacing:0;text-transform:none;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sm-note{font-size:12.5px;line-height:1.45;color:var(--muted);margin:10px 0 0}
+.sm-badge{display:flex;align-items:center;gap:8px;margin:0 0 12px;padding:9px 14px;border-radius:14px;font-size:14px;font-weight:600;color:var(--warn);background:rgba(217,138,0,.11);border:1px solid rgba(217,138,0,.28)}
+.sm-badge svg{flex:none}
+.sm-err{margin:0 0 12px;padding:9px 14px;border-radius:14px;font-size:14px;color:var(--danger);background:rgba(201,56,56,.09)}
+
+/* AI hero */
+.sm-ai{display:flex;gap:14px;align-items:flex-start}
+@media (max-width:380px){.sm-ai{gap:12px}.sm-orb{width:40px;height:40px}}
+.sm-orb{position:relative;width:46px;height:46px;flex:none;border-radius:50%;display:grid;place-items:center;color:#fff;background:var(--sm-other);transition:background-color .5s}
+.sm-orb::after{content:"";position:absolute;inset:-5px;border-radius:50%;border:2px solid currentColor;opacity:0}
+.sm-orb[data-s=idle]{background:var(--sm-ok)}
+.sm-orb[data-s=writing],.sm-orb[data-s=reading]{background:var(--sm-cpu)}
+.sm-orb[data-s=loading],.sm-orb[data-s=queued]{background:var(--sm-warm)}
+.sm-orb[data-s=nightly]{background:var(--sm-night)}
+.sm-orb[data-s=offline]{background:var(--sm-hot)}
+.sm-orb[data-s=writing]::after,.sm-orb[data-s=reading]::after,.sm-orb[data-s=loading]::after,.sm-orb[data-s=nightly]::after{color:inherit;border-color:var(--sm-cpu);animation:smBreathe 2.4s ease-in-out infinite}
+.sm-orb[data-s=nightly]::after{border-color:var(--sm-night)}
+.sm-orb[data-s=loading]::after{border-color:var(--sm-warm)}
+@keyframes smBreathe{0%{opacity:.55;transform:scale(.92)}70%{opacity:0;transform:scale(1.28)}100%{opacity:0;transform:scale(1.28)}}
+.sm-ai-main{flex:1;min-width:0}
+.sm-ai-model{font-size:19px;font-weight:650;line-height:1.25;overflow-wrap:anywhere}
+.sm-ai-state{font-size:15px;color:var(--muted);line-height:1.4;margin-top:2px}
+.sm-ai-state b{color:var(--fg);font-weight:600}
+.sm-ai-state span{white-space:nowrap}
+.sm-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.sm-chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 9px;border-radius:999px;font-size:12.5px;color:var(--muted);background:var(--bg);border:1px solid var(--line);max-width:100%}
+.sm-chip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sm-chip i{width:7px;height:7px;border-radius:50%;background:var(--sm-track);flex:none;transition:background-color .4s}
+.sm-chip.on{color:var(--fg);border-color:transparent;background:var(--sm-glow)}
+.sm-chip.on i{background:var(--sm-cpu)}
+.sm-chip.ld i{background:var(--sm-warm)}
+.sm-ai-proc{font-size:13px;color:var(--muted);margin-top:10px}
+
+/* vitals: four rings */
+.sm-vitals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.sm-v{display:flex;flex-direction:column;align-items:center;text-align:center;min-width:0}
+.sm-ring{position:relative;width:74px;height:74px}
+@media (max-width:370px){.sm-ring{width:64px;height:64px}.sm-v-n{font-size:15px!important}}
+.sm-ring svg{width:100%;height:100%;transform:rotate(-90deg)}
+.sm-ring circle{fill:none;stroke-width:7;stroke-linecap:round}
+.sm-ring .t{stroke:var(--sm-track)}
+.sm-ring .f{stroke:var(--sm-cpu);stroke-dasharray:169.65;stroke-dashoffset:169.65;transition:stroke-dashoffset .9s cubic-bezier(.2,.8,.2,1),stroke .5s}
+.sm-v-n{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:650;letter-spacing:-.02em}
+.sm-v-n small{font-size:.6em;font-weight:600;margin:3px 0 0 1px;color:var(--muted)}
+.sm-v-l{margin-top:6px;font-size:13px;font-weight:600}
+.sm-v-s{font-size:12px;color:var(--muted);line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+
+/* bars */
+.sm-row{display:grid;grid-template-columns:62px minmax(0,1fr) 52px;align-items:center;gap:10px;min-height:28px}
+.sm-row .k{font-size:14px;color:var(--muted)}
+.sm-row .v{font-size:14px;text-align:right;font-weight:600}
+.sm-bar{position:relative;height:8px;border-radius:99px;background:var(--sm-track);overflow:hidden}
+.sm-bar>b{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:99px;background:var(--sm-cpu);transition:width .8s cubic-bezier(.2,.8,.2,1),background-color .5s}
+.sm-row.off .k,.sm-row.off .v{opacity:.45}
+.sm-sub{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--muted);margin-top:8px}
+.sm-sub b{color:var(--fg);font-weight:600}
+.sm-stack{display:flex;height:12px;border-radius:99px;overflow:hidden;background:var(--sm-track);margin:2px 0 10px}
+.sm-stack>b{height:100%;transition:width .8s cubic-bezier(.2,.8,.2,1)}
+.sm-stack .u{background:var(--sm-ram)}
+.sm-stack .c{background:var(--sm-ram2)}
+.sm-legend{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;font-size:12.5px;color:var(--muted)}
+.sm-legend div{min-width:0}
+.sm-legend b{display:block;color:var(--fg);font-size:15px;font-weight:650}
+.sm-legend i{display:inline-block;width:8px;height:8px;border-radius:3px;margin-right:5px;vertical-align:0}
+.sm-procs{margin-top:12px;border-top:1px solid var(--line);padding-top:8px}
+.sm-proc{display:flex;gap:10px;font-size:13.5px;line-height:1.35;padding:4px 0}
+.sm-proc span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sm-proc em{font-style:normal;color:var(--muted);white-space:nowrap}
+
+/* temperatures */
+.sm-temp{padding:7px 0}
+.sm-temp+.sm-temp{border-top:1px solid var(--line)}
+.sm-temp-h{display:flex;align-items:baseline;gap:8px}
+.sm-temp-h span{font-size:15px;font-weight:600;flex:1;min-width:0}
+.sm-temp-h b{font-size:16px;font-weight:650;color:var(--sm-ok);transition:color .5s}
+.sm-temp[data-l=warm] .sm-temp-h b{color:var(--sm-warm)}
+.sm-temp[data-l=hot] .sm-temp-h b{color:var(--sm-hot)}
+.sm-temp p{margin:1px 0 6px;font-size:12.5px;line-height:1.4;color:var(--muted)}
+.sm-scale{position:relative;height:6px;border-radius:99px;background:var(--sm-track)}
+.sm-scale>b{position:absolute;left:0;top:0;bottom:0;border-radius:99px;background:var(--sm-ok);transition:width .8s cubic-bezier(.2,.8,.2,1),background-color .5s}
+.sm-temp[data-l=warm] .sm-scale>b{background:var(--sm-warm)}
+.sm-temp[data-l=hot] .sm-scale>b{background:var(--sm-hot)}
+.sm-scale>i{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;border-radius:1px;background:var(--muted);opacity:.45}
+.sm-scale>i.t{background:var(--sm-hot);opacity:.7}
+.sm-temp.coarse .sm-scale{opacity:.5}
+
+/* file tree */
+.sm-tree{margin:0 -8px;position:relative}
+.sm-tr{position:relative;display:flex;align-items:center;gap:8px;min-height:40px;padding:4px 8px 4px calc(8px + var(--d,0) * 18px);border-radius:12px;opacity:1;transition:opacity .35s,transform .35s}
+.sm-tr::before{content:"";position:absolute;inset:0;border-radius:12px;background:var(--sm-glow);opacity:0;pointer-events:none}
+.sm-tr.hit::before{animation:smGlow 2.6s ease-out}
+.sm-tr.hit.r::before{background:var(--sm-glow-r)}
+.sm-tr.hit.n::before{background:var(--sm-glow-n)}
+.sm-tr.hit.o::before{background:var(--sm-glow-o)}
+.sm-tr.soft::before{animation:smGlowSoft 2.6s ease-out}
+@keyframes smGlow{0%{opacity:0}12%{opacity:1}55%{opacity:.75}100%{opacity:0}}
+@keyframes smGlowSoft{0%{opacity:0}15%{opacity:.4}100%{opacity:0}}
+.sm-tr.new{opacity:0;transform:translateY(-4px)}
+.sm-tr.gone{opacity:0;transform:translateX(12px)}
+.sm-tr.miss{opacity:.5}
+.sm-guide{position:absolute;top:0;bottom:0;width:1px;background:var(--line)}
+.sm-ic{position:relative;width:22px;height:22px;flex:none;display:grid;place-items:center;color:var(--muted)}
+.sm-ic.dir{color:var(--sm-ram)}
+.sm-ic.db{color:var(--sm-night)}
+.sm-ic.img{color:var(--sm-warm)}
+.sm-ic::after{content:"";position:absolute;right:-2px;top:-1px;width:7px;height:7px;border-radius:50%;background:var(--sm-cpu);box-shadow:0 0 0 2px var(--sm-card);transform:scale(0);transition:transform .3s}
+.sm-tr.live .sm-ic::after{transform:scale(1)}
+.sm-tr.live.r .sm-ic::after{background:var(--sm-read)}
+.sm-tr.live.n .sm-ic::after{background:var(--sm-night)}
+.sm-tr.live.o .sm-ic::after{background:var(--sm-other)}
+.sm-tn{flex:1;min-width:0;line-height:1.3}
+.sm-tn .n{display:block;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sm-tr.dir>.sm-tn .n{font-weight:600}
+.sm-tn .l{display:block;font-size:12px;line-height:1.35;color:var(--muted)}
+.sm-tm{flex:none;text-align:right;line-height:1.3;max-width:46%}
+.sm-tm .s{display:block;font-size:13px;white-space:nowrap}
+.sm-tm .a{display:block;font-size:12px;color:var(--muted);white-space:nowrap;transition:color .4s}
+.sm-tr.live .sm-tm .a{color:var(--sm-cpu)}
+.sm-tr.live.r .sm-tm .a{color:var(--sm-read)}
+.sm-tr.live.n .sm-tm .a{color:var(--sm-night)}
+.sm-tr.more{min-height:30px}
+.sm-tr.more .sm-tn .n{font-size:12.5px;color:var(--muted);font-weight:400}
+.sm-chev{width:16px;height:16px;flex:none;color:var(--muted);margin-left:-4px;transition:transform .2s}
+.sm-tr.shut .sm-chev{transform:rotate(-90deg)}
+button.sm-tr{width:100%;text-align:left;font:inherit;color:inherit}
+button.sm-tr:active{background:var(--soft2)}
+
+/* activity feed */
+.sm-feed{list-style:none;margin:0;padding:0;position:relative}
+.sm-ev{display:flex;gap:10px;padding:8px 0;align-items:flex-start;transition:opacity .4s,transform .4s}
+.sm-ev+.sm-ev{border-top:1px solid var(--line)}
+.sm-ev.new{opacity:0;transform:translateY(-6px)}
+.sm-ev-i{width:28px;height:28px;flex:none;border-radius:9px;display:grid;place-items:center;color:var(--sm-cpu);background:var(--sm-glow)}
+.sm-ev-i.r{color:var(--sm-read);background:var(--sm-glow-r)}
+.sm-ev-i.n{color:var(--sm-night);background:var(--sm-glow-n)}
+.sm-ev-i.o{color:var(--sm-other);background:var(--sm-glow-o)}
+.sm-ev-t{flex:1;min-width:0;font-size:14px;line-height:1.35;overflow-wrap:anywhere}
+.sm-ev-m{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+.sm-empty{font-size:14px;color:var(--muted);padding:6px 0}
+.sm-foot{font-size:12px;line-height:1.5;color:var(--muted);text-align:center;margin:16px auto 0;max-width:560px}
+.sm-foot b{font-weight:600}
+/* landscape phone: tighter, so more fits above the fold */
+@media (max-height:500px){
+  .sm-card{padding:12px 14px 10px;border-radius:18px}
+  .sm-badge{padding:6px 12px;font-size:13px;margin-bottom:10px}
+  .sm-orb{width:38px;height:38px}
+  .sm-ai-model{font-size:17px}
+  .sm-chips{margin-top:6px}
+  .sm-ai-proc{margin-top:6px}
+  .sm-ring{width:62px;height:62px}
+  .sm-v-n{font-size:15px}
+}
+@media (prefers-reduced-motion:reduce){.sm-orb::after{display:none}.sm-tr.hit::before,.sm-tr.soft::before{animation:none;opacity:.6}}
+/* ---------- end "How it works" ---------- */
+/* reduced motion: no slides, fades or spinning */
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+/* landscape phone with the keyboard open: give the messages the room */
+body.kb.short #hint,body.kb.short #empty{display:none}
+body.kb.short #top{min-height:44px;padding-top:0;padding-bottom:0}
+body.kb.short #input{max-height:72px}
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side" aria-label="Chats and memory">
+    <div class="side-top">
+      <button class="side-new" id="sideNew" data-icon="edit">New chat</button>
+      <button class="icon-btn mobile-only" id="sideClose" data-icon="x" aria-label="Close menu"></button>
+    </div>
+    <nav class="side-list" id="chatList"></nav>
+    <div class="side-bottom">
+      <button class="side-item" id="memBtn" data-icon="book">Memory</button>
+      <button class="side-item" id="sysBtn" data-icon="pulse">How it works</button>
+    </div>
+  </aside>
+  <div id="scrim"></div>
+  <main id="main">
+    <header id="top">
+      <button class="icon-btn mobile-only" id="menuBtn" data-icon="menu" aria-label="Chats and memory"></button>
+      <div class="top-center">
+        <label class="model-pill" id="modelPill" title="Choose a model">
+          <span class="dot" id="modelDot"></span><span id="modelName">Nano</span><span data-icon="down" data-size="16"></span>
+          <select id="modelSel" aria-label="Model"></select>
+        </label>
+        <div class="top-title" id="topTitle" hidden>Memory</div>
+      </div>
+      <button class="icon-btn" id="newBtn" data-icon="edit" aria-label="New chat" title="New chat"></button>
+    </header>
+
+    <section class="view" id="chatView">
+      <div id="scroller">
+        <div id="thread">
+          <div id="empty">
+            <h1>What can I help with?</h1>
+            <p id="emptySub">Private chat on your Jetson Nano.</p>
+            <div class="tips">
+              <button class="tip" id="tipPhoto" data-icon="camera">Ask about a photo</button>
+              <button class="tip" id="tipSearch" data-icon="globe">Search the web</button>
+              <button class="tip" id="tipMemory" data-icon="book">“remember that …”</button>
+              <button class="tip" id="tipRecall" data-icon="history">Recall a past chat</button>
+            </div>
+          </div>
+          <div id="msgs"></div>
+        </div>
+      </div>
+      <div id="composerWrap">
+        <div id="composer">
+          <div id="photoPrev" hidden>
+            <img id="photoImg" alt="Attached photo">
+            <div class="pmeta"><b>Photo</b><span id="photoInfo"></span></div>
+            <button class="icon-btn" id="photoDel" data-icon="x" aria-label="Remove photo"></button>
+          </div>
+          <textarea id="input" rows="1" placeholder="Message Nano" aria-label="Message"></textarea>
+          <div class="crow">
+            <button class="icon-btn" id="photoBtn" data-icon="camera" aria-label="Add a photo" title="Add a photo"></button>
+            <button class="pill" id="searchBtn" data-icon="globe" data-size="18" aria-pressed="false" title="Search the web for this message">Search</button>
+            <button class="pill" id="recallBtn" data-icon="history" data-size="18" aria-pressed="false" title="Look through earlier chats for this message">Recall</button>
+            <span class="spacer"></span>
+            <button class="send" id="sendBtn" aria-label="Send" disabled></button>
+          </div>
+          <input type="file" id="fileIn" accept="image/*" hidden>
+        </div>
+        <div id="hint"></div>
+      </div>
+    </section>
+
+    <section class="view" id="memView" hidden>
+      <div class="mem-inner">
+        <div class="seg" id="memSeg" data-on="core" role="tablist" aria-label="Memory files">
+          <span class="seg-thumb" aria-hidden="true"></span>
+          <button role="tab" id="segCore" aria-selected="true" aria-controls="memCore">core.md</button>
+          <button role="tab" id="segNotes" aria-selected="false" aria-controls="memNotes">Chat notes<span class="seg-n" id="notesN"></span></button>
+        </div>
+        <div class="mem-pane" id="memCore" role="tabpanel" aria-labelledby="segCore">
+          <p class="mem-help">This is <code>core.md</code>, read at the start of every chat. Keep it short (about 400 words): every word costs time on each new chat. One fact per <code>- </code> line under a heading. In a chat you can also type <code>remember that …</code> or <code>forget …</code>.</p>
+          <textarea id="memText" spellcheck="false" autocapitalize="off" aria-label="Memory file"></textarea>
+          <div class="mem-bar">
+            <span id="memCount"></span>
+            <button class="btn" id="memReload">Reload</button>
+            <button class="btn primary" id="memSave" disabled>Save</button>
+          </div>
+        </div>
+        <div class="mem-pane" id="memNotes" role="tabpanel" aria-labelledby="segNotes" hidden>
+          <div id="nbScroll">
+            <div id="nbList">
+              <p class="mem-help">A short note per archived chat, written each night. When you ask about an earlier chat, Nano searches these notes and every transcript. Read-only here: <code>forget …</code> in a chat removes lines from them too.</p>
+              <div id="nbItems"></div>
+            </div>
+            <div id="nbDetail" hidden>
+              <button class="nb-back" id="nbBack" data-icon="chev" data-size="20">Chat notes</button>
+              <article class="nb-art" id="nbArt"></article>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="sysView" hidden>
+      <div id="sysScroll">
+        <div class="sm" id="sm">
+          <div class="sm-badge" id="smDemo" hidden><span data-icon="info" data-size="18"></span>Demo data (not running on the Jetson)</div>
+          <div class="sm-err" id="smErr" hidden></div>
+          <div class="sm-grid">
+            <div class="sm-col">
+              <section class="sm-card" id="smCardAI">
+                <div class="sm-ai">
+                  <div class="sm-orb" id="smOrb" data-s="idle"><span data-icon="spark" data-size="22"></span></div>
+                  <div class="sm-ai-main">
+                    <div class="sm-ai-model" id="smModel">…</div>
+                    <div class="sm-ai-state" id="smState">Connecting…</div>
+                    <div class="sm-chips" id="smChips"></div>
+                    <div class="sm-ai-proc" id="smProc"></div>
+                  </div>
+                </div>
+              </section>
+              <section class="sm-card" id="smCardV">
+                <div class="sm-vitals">
+                  <div class="sm-v"><div class="sm-ring"><svg viewBox="0 0 64 64"><circle class="t" cx="32" cy="32" r="27"/><circle class="f" id="smRcpu" cx="32" cy="32" r="27"/></svg><div class="sm-v-n" id="smNcpu">–</div></div><div class="sm-v-l">CPU</div><div class="sm-v-s" id="smScpu">&nbsp;</div></div>
+                  <div class="sm-v"><div class="sm-ring"><svg viewBox="0 0 64 64"><circle class="t" cx="32" cy="32" r="27"/><circle class="f" id="smRram" cx="32" cy="32" r="27" style="stroke:var(--sm-ram)"/></svg><div class="sm-v-n" id="smNram">–</div></div><div class="sm-v-l">RAM</div><div class="sm-v-s" id="smSram">&nbsp;</div></div>
+                  <div class="sm-v"><div class="sm-ring"><svg viewBox="0 0 64 64"><circle class="t" cx="32" cy="32" r="27"/><circle class="f" id="smRgpu" cx="32" cy="32" r="27" style="stroke:var(--sm-gpu)"/></svg><div class="sm-v-n" id="smNgpu">–</div></div><div class="sm-v-l">GPU</div><div class="sm-v-s" id="smSgpu">&nbsp;</div></div>
+                  <div class="sm-v"><div class="sm-ring"><svg viewBox="0 0 64 64"><circle class="t" cx="32" cy="32" r="27"/><circle class="f" id="smRtmp" cx="32" cy="32" r="27"/></svg><div class="sm-v-n" id="smNtmp">–</div></div><div class="sm-v-l">Heat</div><div class="sm-v-s" id="smStmp">&nbsp;</div></div>
+                </div>
+              </section>
+              <section class="sm-card" id="smCardP">
+                <h3 class="sm-h">Processor<span class="r" id="smClock"></span></h3>
+                <div id="smCores"></div>
+                <div class="sm-sub" id="smLoad"></div>
+              </section>
+              <section class="sm-card" id="smCardM">
+                <h3 class="sm-h">Memory<span class="r" id="smMemR"></span></h3>
+                <div class="sm-stack"><b class="u" id="smMu"></b><b class="c" id="smMc"></b></div>
+                <div class="sm-legend" id="smMemL"></div>
+                <div class="sm-sub" id="smSwap"></div>
+                <div class="sm-procs" id="smProcs"></div>
+              </section>
+              <section class="sm-card" id="smCardT">
+                <h3 class="sm-h">Temperatures<span class="r" id="smFan"></span></h3>
+                <div id="smTemps"></div>
+                <p class="sm-note">The bar runs from 20 to 105 °C. Marks: 70 °C (warm) and the point where the chip slows itself down to cool off (97 °C for CPU and GPU). It switches off at 102 °C.</p>
+              </section>
+            </div>
+            <div class="sm-col">
+              <section class="sm-card" id="smCardF">
+                <h3 class="sm-h">Files<span class="r" id="smLive"></span></h3>
+                <div class="sm-tree" id="smTree"></div>
+              </section>
+              <section class="sm-card" id="smCardA">
+                <h3 class="sm-h">Activity</h3>
+                <ul class="sm-feed" id="smFeed"></ul>
+              </section>
+            </div>
+          </div>
+          <p class="sm-foot" id="smFoot"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <div id="sheetWrap" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+      <div class="sheet-card">
+        <div class="sheet-title" id="sheetTitle"></div>
+        <div class="sheet-note" id="sheetNote" hidden></div>
+        <button class="sheet-btn danger" id="sheetDel">Delete chat</button>
+      </div>
+      <div class="sheet-card"><button class="sheet-btn" id="sheetCancel">Cancel</button></div>
+    </div>
+  </div>
+  <div id="viewer" hidden><img id="viewerImg" alt="Photo"><button class="icon-btn" id="viewerClose" data-icon="x" aria-label="Close photo"></button></div>
+</div>
+<noscript><p style="padding:20px">Nano Chat needs JavaScript.</p></noscript>
+
+<script>
+(function () {
+'use strict';
+
+/* ---------- small helpers ---------- */
+var ICONS = {
+  menu: '<path d="M4 7h16M4 12h16M4 17h10"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3.5"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  up: '<path d="M12 19V5M5 12l7-7 7 7"/>',
+  stop: '<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5v14Z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  photo: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
+  history: '<path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"/><path d="M3 3v5h5"/><path d="M12 7.5V12l3 2"/>'
+};
+function icon(name, size) {
+  size = size || 20;
+  return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICONS[name] + '</svg>';
+}
+function $(id) { return document.getElementById(id); }
+var ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ESC[c]; }); }
+function safeUrl(u) { u = String(u || '').trim(); return /^(https?:\/\/|mailto:)/i.test(u) ? u : null; }
+var LS = {
+  get: function (k, d) { try { var v = localStorage.getItem('nano.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set: function (k, v) { try { localStorage.setItem('nano.' + k, JSON.stringify(v)); } catch (e) { /* private mode or full */ } }
+};
+var coarse = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+var S = {
+  models: [], online: null, model: LS.get('model', null), search: !!LS.get('search', false),
+  chatId: null, archived: false, photo: null, poll: null, view: 'chat', memHash: null, memOrig: '', stick: true,
+  // busy: this page is streaming an answer (req); remote: the open chat is being answered on the
+  // Nano without this page attached (after a reload or coming back to it), followed by polling
+  busy: false, req: null, remote: null, openSeq: 0,
+  listTimer: null, listSoon: null, listSig: '', busyIds: {}, pressRow: null,
+  // recall: the Recall chip, for the next message only; memTab: 'core' | 'notes'
+  recall: false, memTab: LS.get('memTab', 'core') === 'notes' ? 'notes' : 'core', notes: null, noteOpen: null,
+  // the board, from api/models (the server reads /proc/device-tree/model once)
+  board: { name: 'Jetson Nano 2GB', family: 'Jetson Nano', nick: 'Nano' }
+};
+
+var toastTimer = null;
+function toast(msg) {
+  var t = $('toast'); t.textContent = msg; t.classList.add('show');
+  // sit just above the composer (taller with a photo attached) or the memory buttons
+  var ref = S.view === 'memory' ? document.querySelector('.mem-bar') : $('composer');
+  var r = ref && ref.getBoundingClientRect(), a = $('app').getBoundingClientRect();
+  t.style.bottom = r && r.height ? Math.max(12, Math.round(a.bottom - r.top + 12)) + 'px' : '';
+  clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.remove('show'); }, 3600);
+}
+
+function api(path, opts) {
+  opts = opts || {};
+  var init = { method: opts.method || 'GET', headers: {} };
+  if (opts.body !== undefined || init.method !== 'GET') {
+    init.headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(opts.body === undefined ? {} : opts.body);
+  }
+  return fetch(path, init).then(function (r) {
+    return r.json().catch(function () { return null; }).then(function (j) {
+      if (!r.ok) {
+        var err = new Error((j && j.error) || ('Error ' + r.status)); err.status = r.status; err.data = j; throw err;
+      }
+      return j;
+    });
+  });
+}
+
+/* ---------- Markdown (small, safe: everything is escaped first) ---------- */
+var A = 'target="_blank" rel="noopener noreferrer"';
+function fmt(s) {
+  return s
+    .replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^\w])__(?=\S)([^\n]*?\S)__(?!\w)/g, '$1<strong>$2</strong>')
+    .replace(/~~(?=\S)([^\n]*?\S)~~/g, '<del>$1</del>')
+    .replace(/(^|[^*\w])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![*\w])/g, '$1<em>$2</em>')
+    .replace(/(^|[^\w])_(?=[^\s_])([^_\n]*?[^\s_])_(?!\w)/g, '$1<em>$2</em>');
+}
+function inline(src, sources) {
+  var keep = [];
+  function put(h) { return '\u0000' + (keep.push(h) - 1) + '\u0001'; }
+  var s = String(src).replace(/[\u0000\u0001]/g, '');
+  s = s.replace(/``([^`]+?)``|`([^`\n]+?)`/g, function (m, a, b) { return put('<code>' + esc(a != null ? a : b) + '</code>'); });
+  s = s.replace(/\[([^\]\n]+)\]\(\s*<?([^\s()<>]+)>?(?:\s+"[^"\n]*")?\s*\)/g, function (m, t, u) {
+    var url = safeUrl(u);
+    return url ? put('<a href="' + esc(url) + '" ' + A + '>' + fmt(esc(t)) + '</a>') : m;
+  });
+  if (sources && sources.length) {
+    s = s.replace(/\[(\d{1,2}(?:\s*[,;]\s*\d{1,2})*)\](?!\()/g, function (m, list) {
+      var nums = list.split(/\s*[,;]\s*/).map(Number);
+      for (var k = 0; k < nums.length; k++) if (!sources[nums[k] - 1]) return m;
+      return nums.map(function (n) {
+        var x = sources[n - 1];
+        return put('<a class="cite" href="' + esc(safeUrl(x.url) || '#') + '" ' + A + ' title="' + esc(x.title || '') + '">' + n + '</a>');
+      }).join('');
+    });
+  }
+  s = esc(s);
+  s = s.replace(/(^|[\s(])(https?:\/\/[^\s<]*[^\s<.,;:!?)\]'"*_])/g, function (m, pre, u) {
+    var tail = '', cut = u.search(/&(quot|#39|lt|gt);/);
+    if (cut >= 0) { tail = u.slice(cut); u = u.slice(0, cut); }
+    return pre + put('<a href="' + u + '" ' + A + '>' + u + '</a>') + tail;
+  });
+  s = fmt(s);
+  for (var n = 0; n < 4 && s.indexOf('\u0000') >= 0; n++) {
+    s = s.replace(/\u0000(\d+)\u0001/g, function (m, i) { return keep[+i]; });
+  }
+  return s;
+}
+var LIST_RE = /^(\s*)([-*+\u2022]|\d{1,3}[.)])\s+(.*)$/;
+var HR_RE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
+var FENCE_RE = /^\s{0,3}(`{3,}|~{3,})\s*([^\s`]*)/;
+var TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$|^\s*\|\s*:?-{2,}:?\s*\|\s*$/;
+function cells(l) {
+  var t = l.trim();
+  if (t.charAt(0) === '|') t = t.slice(1);
+  if (t.slice(-1) === '|') t = t.slice(0, -1);
+  return t.split('|').map(function (c) { return c.trim(); });
+}
+function mdTable(lines, i, sources) {
+  var head = cells(lines[i]);
+  var al = cells(lines[i + 1]).map(function (c) { return /^:-+:$/.test(c) ? 'center' : /-+:$/.test(c) ? 'right' : ''; });
+  function st(k) { return al[k] ? ' style="text-align:' + al[k] + '"' : ''; }
+  var h = '<div class="tw"><table><thead><tr>' + head.map(function (c, k) { return '<th' + st(k) + '>' + inline(c, sources) + '</th>'; }).join('') + '</tr></thead><tbody>';
+  i += 2;
+  while (i < lines.length && lines[i].indexOf('|') >= 0 && lines[i].trim()) {
+    var r = cells(lines[i++]);
+    h += '<tr>' + head.map(function (_, k) { return '<td' + st(k) + '>' + inline(r[k] || '', sources) + '</td>'; }).join('') + '</tr>';
+  }
+  return { html: h + '</tbody></table></div>', next: i };
+}
+function mdList(lines, i, sources) {
+  var items = [];
+  while (i < lines.length) {
+    var l = lines[i], m = LIST_RE.exec(l);
+    if (m && !HR_RE.test(l)) {
+      items.push({ ind: m[1].replace(/\t/g, '    ').length, ol: /\d/.test(m[2]), n: parseInt(m[2], 10) || 1, text: m[3] });
+      i++; continue;
+    }
+    if (!l.trim()) {
+      var j = i + 1;
+      while (j < lines.length && !lines[j].trim()) j++;
+      if (j < lines.length && LIST_RE.test(lines[j]) && !HR_RE.test(lines[j])) { i = j; continue; }
+      break;
+    }
+    if (/^\s+\S/.test(l) && items.length && !FENCE_RE.test(l)) { items[items.length - 1].text += '\n' + l.trim(); i++; continue; }
+    break;
+  }
+  var h = '', stack = [];
+  items.forEach(function (it) {
+    var tag = it.ol ? 'ol' : 'ul';
+    while (stack.length && it.ind < stack[stack.length - 1].ind) h += '</li></' + stack.pop().tag + '>';
+    var top = stack[stack.length - 1];
+    if (!top || it.ind > top.ind) {
+      h += '<' + tag + (it.ol && it.n !== 1 ? ' start="' + it.n + '"' : '') + '>';
+      stack.push({ ind: it.ind, tag: tag });
+    } else {
+      h += '</li>';
+      if (top.tag !== tag) { h += '</' + top.tag + '><' + tag + '>'; top.tag = tag; }
+    }
+    h += '<li>' + it.text.split('\n').map(function (x) { return inline(x, sources); }).join('<br>');
+  });
+  while (stack.length) h += '</li></' + stack.pop().tag + '>';
+  return { html: h, next: i };
+}
+function md(src, sources) {
+  var lines = String(src || '').replace(/\r\n?/g, '\n').split('\n');
+  var out = '', para = [], i = 0, m;
+  function flush() {
+    if (para.length) { out += '<p>' + para.map(function (l) { return inline(l, sources); }).join('<br>') + '</p>'; para = []; }
+  }
+  while (i < lines.length) {
+    var line = lines[i];
+    if ((m = FENCE_RE.exec(line))) {
+      flush();
+      var close = new RegExp('^\\s{0,3}' + (m[1].charAt(0) === '`' ? '`' : '~') + '{' + m[1].length + ',}\\s*$');
+      var body = []; i++;
+      while (i < lines.length && !close.test(lines[i])) body.push(lines[i++]);
+      i++;
+      out += '<pre><code>' + esc(body.join('\n')) + '</code></pre>';
+      continue;
+    }
+    if (!line.trim()) { flush(); i++; continue; }
+    if ((m = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line))) {
+      flush();
+      var lv = Math.min(6, m[1].length + 2);
+      out += '<h' + lv + '>' + inline(m[2], sources) + '</h' + lv + '>'; i++; continue;
+    }
+    if (HR_RE.test(line)) { flush(); out += '<hr>'; i++; continue; }
+    if (/^\s{0,3}>/.test(line)) {
+      flush();
+      var q = [];
+      while (i < lines.length && /^\s{0,3}>/.test(lines[i])) q.push(lines[i++].replace(/^\s{0,3}>\s?/, ''));
+      out += '<blockquote>' + md(q.join('\n'), sources) + '</blockquote>';
+      continue;
+    }
+    if (line.indexOf('|') >= 0 && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1])) {
+      flush(); var t = mdTable(lines, i, sources); out += t.html; i = t.next; continue;
+    }
+    if (LIST_RE.test(line)) { flush(); var r = mdList(lines, i, sources); out += r.html; i = r.next; continue; }
+    para.push(line.trim()); i++;
+  }
+  flush();
+  return out;
+}
+window.NanoMarkdown = md; // handy for testing in the console
+
+/* ---------- viewport: keep the composer above the phone keyboard ---------- */
+var vpMax = { w: 0, h: 0 };
+function fitViewport() {
+  var vv = window.visualViewport, app = $('app');
+  if (!vv || vv.scale > 1.05) { app.style.height = ''; app.style.top = ''; return; }
+  app.style.height = vv.height + 'px';
+  app.style.top = vv.offsetTop + 'px';
+  // tallest height seen at this width: on Android (interactive-widget=resizes-content) innerHeight shrinks with the keyboard too
+  if (vpMax.w !== window.innerWidth) vpMax = { w: window.innerWidth, h: 0 };
+  vpMax.h = Math.max(vpMax.h, window.innerHeight, vv.height);
+  var kb = vpMax.h - vv.height > 120;
+  document.body.classList.toggle('kb', kb);
+  document.body.classList.toggle('short', kb && vv.height < 420);
+  if (S.stick) scrollDown(true);
+}
+
+/* ---------- models ---------- */
+function currentModel() {
+  for (var i = 0; i < S.models.length; i++) if (S.models[i].id === S.model) return S.models[i];
+  return { id: S.model || 'qwen3.5-0.8b', name: S.model || 'Model', photos: false, status: null, note: '' };
+}
+function modelName(id) {
+  for (var i = 0; i < S.models.length; i++) if (S.models[i].id === id) return S.models[i].name;
+  return id;
+}
+/* "Qwen 0.8B or LFM 450M": the models that can see photos */
+function photoModels() {
+  if (!S.models.length) return 'Qwen 0.8B or LFM 450M';   // model list not loaded yet: the 2GB defaults
+  var n = S.models.filter(function (m) { return m.photos; }).map(function (m) { return m.name; });
+  if (!n.length) return 'a photo model';
+  return n.length === 1 ? n[0] : n.slice(0, -1).join(', ') + ' or ' + n[n.length - 1];
+}
+function loadModels() {
+  return api('api/models').then(function (r) {
+    S.models = r.models || []; S.online = !!r.online; S.engineError = r.error || '';
+    if (r.board && r.board.name) { S.board = r.board; $('emptySub').textContent = 'Private chat on your ' + r.board.family + '.'; }
+    var ok = S.models.some(function (m) { return m.id === S.model; });
+    if (!ok) S.model = r.default;
+  }).catch(function () {
+    S.online = false; S.engineError = 'Nano Chat server not reachable';
+  }).then(renderModels);
+}
+function renderModels() {
+  var sel = $('modelSel'), cur = S.model;
+  sel.textContent = '';
+  S.models.forEach(function (m) {
+    var o = document.createElement('option');
+    o.value = m.id;
+    o.textContent = m.name + (m.note ? ' \u2014 ' + m.note : '') + (m.status === 'loaded' ? '  \u2022 ready' : '');
+    sel.appendChild(o);
+  });
+  if (cur) sel.value = cur;
+  var m = currentModel();
+  $('modelName').textContent = m.name;
+  var dot = $('modelDot');
+  dot.className = 'dot' + (S.online === false ? ' off' : m.status === 'loaded' ? ' ok' : '');
+  dot.title = S.online === false ? 'AI engine offline' : m.status === 'loaded' ? 'In memory, ready' : 'Not loaded yet: the first answer takes 20\u201340 s';
+  updateComposer();
+}
+
+/* ---------- composer ---------- */
+var sendMode = null;
+function updateComposer() {
+  var m = currentModel(), hasText = $('input').value.trim().length > 0, send = $('sendBtn');
+  var pb = $('photoBtn');
+  pb.setAttribute('aria-disabled', m.photos ? 'false' : 'true');
+  pb.title = m.photos ? 'Add a photo' : m.name + ' is text only: pick a photo model to send photos';
+  $('searchBtn').setAttribute('aria-pressed', S.search ? 'true' : 'false');
+  $('recallBtn').setAttribute('aria-pressed', S.recall ? 'true' : 'false');
+  var stopMode = S.busy || !!S.remote;
+  var stopping = S.busy ? !!(S.req && S.req.stopped) : !!(S.remote && S.remote.stopping);
+  var mode = stopMode ? 'stop' : 'send';
+  if (mode !== sendMode) {
+    sendMode = mode;
+    send.innerHTML = icon(mode === 'stop' ? 'stop' : 'up', mode === 'stop' ? 22 : 20);
+    send.setAttribute('aria-label', mode === 'stop' ? 'Stop' : 'Send');
+    send.title = mode === 'stop' ? 'Stop the answer' : 'Send';
+  }
+  send.disabled = stopMode ? stopping : (!(hasText || S.photo) || !!(S.photo && !m.photos));
+  var t = 'Runs privately on ' + S.board.name + '. Answers can be wrong.', warn = false;
+  if (S.online === false) { t = 'The AI engine is offline. Is llama-server running on the ' + S.board.nick + '?'; warn = true; }
+  else if (S.photo && !m.photos) { t = m.name + ' can\u2019t see photos. Pick ' + photoModels() + ', or remove the photo.'; warn = true; }
+  else if (S.photo) t = 'Photos take 30\u201390 s before the answer starts.';
+  else if (m.status && m.status !== 'loaded' && !stopMode) t = 'The first answer from ' + m.name + ' takes 20\u201340 s while it loads.';
+  else if (S.recall) t = 'Recall: Nano looks through your earlier chats for this message (adds ' + (/2b/i.test(m.id) ? '30\u201390' : '10\u201340') + ' s).';
+  else if (S.search) t = 'Web search: Nano reads the best pages before answering (adds about 1\u20133 min). Sources appear under the answer.';
+  $('hint').textContent = t;
+  $('hint').classList.toggle('warn', warn);
+}
+function autoGrow() {
+  var t = $('input');
+  t.style.height = 'auto';
+  t.style.height = Math.min(t.scrollHeight, 200) + 'px';
+}
+
+/* ---------- photos: resized in the browser to max 768 px ---------- */
+function resizePhoto(file) {
+  return new Promise(function (resolve, reject) {
+    var url = URL.createObjectURL(file), img = new Image();
+    img.onload = function () {
+      try {
+        var w = img.naturalWidth, h = img.naturalHeight, s = Math.min(1, 768 / Math.max(w, h));
+        var cw = Math.max(1, Math.round(w * s)), ch = Math.max(1, Math.round(h * s));
+        var c = document.createElement('canvas'); c.width = cw; c.height = ch;
+        var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cw, ch); g.drawImage(img, 0, 0, cw, ch);
+        resolve({ data: c.toDataURL('image/jpeg', 0.85), w: cw, h: ch });
+      } catch (e) { reject(e); } finally { URL.revokeObjectURL(url); }
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Could not read that photo (try a JPEG or PNG).')); };
+    img.src = url;
+  });
+}
+function setPhotoFile(f) {
+  if (f.type && !/^image\//.test(f.type)) { toast('That file is not a photo.'); return; }
+  resizePhoto(f).then(function (p) {
+    S.photo = p;
+    $('photoImg').src = p.data;
+    $('photoInfo').textContent = p.w + '\u00d7' + p.h + ' \u00b7 ' + Math.round(p.data.length * 0.75 / 1024) + ' KB';
+    $('photoPrev').hidden = false;
+    updateComposer();
+  }).catch(function (e) { toast(e.message || 'Could not read that photo.'); });
+}
+function clearPhoto() { S.photo = null; $('photoPrev').hidden = true; $('photoImg').removeAttribute('src'); updateComposer(); }
+function pickPhoto() {
+  var m = currentModel();
+  if (!m.photos) { toast(m.name + ' is text only. Pick ' + photoModels() + ' to send photos.'); return; }
+  $('fileIn').click();
+}
+
+/* ---------- thread rendering ---------- */
+function scrollDown(force) { var s = $('scroller'); if (force || S.stick) s.scrollTop = s.scrollHeight; }
+function photoChip() { var c = document.createElement('div'); c.className = 'chip'; c.innerHTML = icon('photo', 16) + 'Photo'; return c; }
+/* photoSrc: the photo itself (data URL while sending, server URL later); photoMarker: a photo
+   was sent but is not stored (older chats): show a label. Text goes on its own line below. */
+function addUser(text, photoSrc, photoMarker) {
+  var el = document.createElement('div'); el.className = 'msg user';
+  var b = document.createElement('div'); b.className = 'bubble';
+  if (photoSrc) {
+    var th = document.createElement('button'); th.className = 'thumb'; th.setAttribute('aria-label', 'View photo');
+    var img = new Image(); img.alt = ''; img.decoding = 'async'; img.src = photoSrc;
+    img.onload = function () { scrollDown(); };
+    img.onerror = function () { if (th.parentNode) th.parentNode.replaceChild(photoChip(), th); };
+    th.onclick = function () { viewPhoto(img.src); };
+    th.appendChild(img); b.appendChild(th);
+    b.className = 'bubble ph';
+    if (text) { var bt = document.createElement('div'); bt.className = 'bt'; linkify(bt, text); b.appendChild(bt); }
+  } else {
+    if (photoMarker) b.appendChild(photoChip());
+    if (text) linkify(b, text);
+  }
+  el.appendChild(b);
+  $('msgs').appendChild(el);
+  return el;
+}
+/* the user's own text with http(s) links made clickable: text nodes and <a> built with the
+   DOM (no innerHTML), only http/https, new tab without opener/referrer. Trailing punctuation
+   stays text, unless it closes a "(" inside the link (wikipedia.org/wiki/X_(y)). */
+var LINK_RE = /https?:\/\/[^\s<>"'`]+/gi;
+function linkify(el, text) {
+  var last = 0, m;
+  LINK_RE.lastIndex = 0;
+  while ((m = LINK_RE.exec(text))) {
+    var u = m[0];
+    while (u.length && /[.,;:!?)\]}\u2026'"]$/.test(u)) {
+      if (u.slice(-1) === ')' && u.split('(').length >= u.split(')').length) break;
+      u = u.slice(0, -1);
+    }
+    if (!/^https?:\/\/[^\/?#\s]+/i.test(u)) continue;
+    if (m.index > last) el.appendChild(document.createTextNode(text.slice(last, m.index)));
+    var a = document.createElement('a');
+    a.href = u; a.textContent = u; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    el.appendChild(a);
+    last = m.index + u.length;
+  }
+  if (last < text.length) el.appendChild(document.createTextNode(text.slice(last)));
+}
+function addBot() {
+  var el = document.createElement('div'); el.className = 'msg bot';
+  el.innerHTML = '<div class="recall" hidden></div><div class="research" hidden></div><div class="status" hidden><span class="spin"></span><span class="st"><span class="stt"></span><span class="secs"></span></span></div><div class="notes"></div><div class="md"></div><div class="sources" hidden></div><div class="meta" hidden></div>';
+  $('msgs').appendChild(el);
+  return { el: el, text: '', sources: [], recall: null, research: null, stats: null, memory: false, t0: Date.now(), timer: null, statusText: '', raf: 0 };
+}
+function setStatus(b, text, extra) {
+  var s = b.el.querySelector('.status');
+  if (!text) { s.hidden = true; clearInterval(b.timer); b.timer = null; return; }
+  b.statusText = text; s.hidden = false;
+  var old = s.querySelector('button'); if (old) old.remove();
+  if (extra) s.appendChild(extra);
+  tickStatus(b);
+  if (!b.timer) b.timer = setInterval(function () { tickStatus(b); }, 1000);
+}
+function tickStatus(b) {
+  if (!b.el.isConnected) { clearInterval(b.timer); b.timer = null; return; }   // chat was re-rendered
+  var secs = Math.round((Date.now() - b.t0) / 1000);
+  b.el.querySelector('.stt').textContent = b.statusText;
+  // "· 20 s" never breaks apart (it wrapped to "20" + "s" on a phone)
+  b.el.querySelector('.secs').textContent = secs >= 2 ? '\u00a0\u00b7 ' + secs + '\u00a0s' : '';
+}
+function addNotice(b, text, detail) {
+  var d = document.createElement('div'); d.className = 'notice'; d.textContent = text; if (detail) d.title = detail;
+  b.el.querySelector('.notes').appendChild(d);
+}
+function renderBot(b) {
+  b.raf = 0;
+  var box = b.el.querySelector('.md');
+  if (b.memory) { box.className = 'md memnote'; box.innerHTML = icon('book', 18) + '<div>' + md(b.text) + '</div>'; }
+  else box.innerHTML = md(b.text, b.sources);
+  scrollDown();
+}
+function scheduleRender(b) { if (!b.raf) b.raf = requestAnimationFrame(function () { renderBot(b); }); }
+function renderSources(b) {
+  var src = b.el.querySelector('.sources');
+  if (!b.sources || !b.sources.length) { src.hidden = true; return; }
+  src.hidden = false;
+  src.innerHTML = '<h6>Sources</h6><div class="src-list">' + b.sources.map(function (s, i) {
+    var url = safeUrl(s.url), meta = [esc(s.domain || '')];
+    if (s.price) meta.push('<span class="src-p">' + esc(s.price) + '</span>');
+    if (s.link) meta.push('your link');
+    else if (s.read === false) meta.push('search snippet');
+    var inner = '<span class="src-n">' + esc(s.n || i + 1) + '</span><span class="src-b"><span class="src-t">' +
+      esc(s.title || s.url) + '</span><span class="src-m">' + meta.join('<span aria-hidden="true">\u00b7</span>') + '</span></span>';
+    return url ? '<a class="src-card" href="' + esc(url) + '" ' + A + '>' + inner + '</a>' : '<div class="src-card">' + inner + '</div>';
+  }).join('') + '</div>';
+}
+/* web research progress, the same state nano_chat.py keeps for a page that comes back
+   (research_state there): stage + text, queries, photo item, pages with reading|ok|failed */
+function researchState(r, e) {
+  r = r ? JSON.parse(JSON.stringify(r)) : { queries: [], item: '', pages: [] };
+  if (e.stage !== 'page') { r.stage = e.stage; r.text = e.text || r.text || ''; }
+  if (e.queries && e.queries.length) r.queries = e.queries.slice();
+  if (e.item) r.item = e.item;
+  if (e.stage === 'reading') r.pages = (e.domains || []).map(function (d) { return { domain: d, state: 'reading' }; });
+  else if (e.stage === 'page') {
+    for (var k = 0; k < r.pages.length; k++) {
+      if (r.pages[k].domain === e.domain && r.pages[k].state === 'reading') { r.pages[k].state = e.ok ? 'ok' : 'failed'; break; }
+    }
+  }
+  return r;
+}
+function compactResearch(r) {
+  return r ? { queries: r.queries || [], item: r.item || '', pages: (r.pages || []).map(function (p) {
+    return { domain: p.domain, state: p.state === 'reading' ? 'failed' : p.state }; }) } : undefined;
+}
+/* live: photo item, query chips and a chip per page being read (pulsing, then ok/failed);
+   once the answer starts (or a chat is reopened): one line, "Searched 2 queries · read 3 of 4 pages" */
+function renderResearch(b, fresh) {
+  var box = b.el.querySelector('.research'), r = b.research;
+  if (!r || (!(r.queries || []).length && !(r.pages || []).length)) { box.hidden = true; return; }
+  var pages = r.pages || [], qs = r.queries || [], h = '';
+  if (b.text || b.finished) {
+    var okn = pages.filter(function (p) { return p.state === 'ok'; }).length, parts = [];
+    if (qs.length) parts.push('Searched ' + (qs.length === 1 ? '1 query' : qs.length + ' queries'));
+    if (pages.length) parts.push('read ' + okn + ' of ' + pages.length + ' page' + (pages.length === 1 ? '' : 's'));
+    h = '<div class="rs-sum">' + icon('globe', 15) + '<span>' + esc(cap(parts.join(' \u00b7 '))) + '</span></div>';
+    box.title = qs.join('\n');
+  } else {
+    if (r.item) h += '<div class="rs-item">Photo: ' + esc(r.item) + '</div>';
+    if (qs.length) h += '<div class="rs-row">' + qs.map(function (q) {
+      return '<span class="rs-q">' + icon('globe', 12) + '<span>' + esc(q) + '</span></span>';
+    }).join('') + '</div>';
+    if (pages.length) h += '<div class="rs-row">' + pages.map(function (p) {
+      var lab = p.state === 'ok' ? 'read' : p.state === 'failed' ? 'could not be read' : 'reading';
+      return '<span class="rs-d ' + esc(p.state) + '" title="' + esc(p.domain + ': ' + lab) + '"><i></i><span>' + esc(p.domain) + '</span></span>';
+    }).join('') + '</div>';
+    box.removeAttribute('title');
+  }
+  box.innerHTML = h;
+  box.hidden = false;
+  box.classList.toggle('in', !!fresh);
+  scrollDown();
+}
+/* the status line under the progress block: short, the chips already show the queries/pages */
+function researchStatus(r, fallback) {
+  if (!r) return fallback;
+  if (r.stage === 'searching' || r.stage === 'found') return 'Searching the web\u2026';
+  if (r.stage === 'reading') { var n = (r.pages || []).length; return 'Reading ' + (n === 1 ? '1 page' : n + ' pages') + '\u2026'; }
+  return fallback;
+}
+/* "Searched N earlier chats" + a card per chat the answer is based on (tap: open it).
+   fresh: it just arrived (slides in once; a chat opened later shows it still). */
+function cap(s) { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); }
+function recallSnippet(s) { return String(s || '').replace(/^User:\s*/, '').replace(/\s*\u2192\s*Nano:\s*/, ' \u2014 '); }
+function renderRecall(b, fresh) {
+  var box = b.el.querySelector('.recall'), r = b.recall;
+  if (!r) { box.hidden = true; return; }
+  var n = r.searched || 0, items = r.items || [], head;
+  var about = r.terms && r.terms.length ? '\u201c' + esc(r.terms.slice(0, 3).join(' ')) + '\u201d' : '';
+  var chats = '<b>' + n + ' earlier chat' + (n === 1 ? '' : 's') + '</b>';
+  if (!n) head = 'No earlier chats to search yet';
+  else if (!items.length) head = about ? 'Nothing about ' + about + ' in ' + chats
+    : r.time ? 'No chats from ' + esc(r.time) : 'Nothing found in ' + chats;
+  else if (r.mode === 'fallback') head = 'Nothing about ' + about + ' \u00b7 your <b>last chat</b>';
+  else if (r.mode === 'recent') head = r.time ? 'Your chats from <b>' + esc(r.time) + '</b>'
+    : items.length === 1 ? 'Your <b>last chat</b>' : 'Your <b>last ' + items.length + ' chats</b>';
+  else head = 'Searched ' + chats + (r.time ? ' from ' + esc(r.time) : '');
+  box.innerHTML = '<div class="rc-head">' + icon('history', 16) + '<span>' + head + '</span></div>' +
+    (items.length ? '<div class="rc-cards">' + items.map(function (it, i) {
+      var label = 'Open the chat \u201c' + (it.title || 'Chat') + '\u201d' + (it.when ? ', ' + it.when : '');
+      return '<button class="rc-card" data-i="' + i + '" aria-label="' + esc(label) + '">' +
+        '<span class="rc-t"><b>' + esc(it.title || 'Chat') + '</b><span>' + esc(cap(it.when)) + '</span></span>' +
+        (it.snippet ? '<span class="rc-s">' + esc(recallSnippet(it.snippet)) + '</span>' : '') + '</button>';
+    }).join('') + '</div>' : '');
+  box.hidden = false;
+  box.classList.toggle('in', !!fresh);
+  var cards = box.querySelectorAll('.rc-card');
+  for (var k = 0; k < cards.length; k++) {
+    cards[k].onclick = (function (it) { return function () { openRecalled(it); }; })(items[+cards[k].dataset.i]);
+  }
+  scrollDown();
+}
+function openRecalled(it) {
+  if (it.id) { openChat(it.id); return; }
+  if (it.note && it.chat) { openMemory('notes', it.chat); return; }
+  toast('That chat is no longer here.');
+}
+function renderMeta(b) {
+  var meta = b.el.querySelector('.meta'), st = b.stats || {}, parts = [];
+  if (b.memory) { meta.hidden = true; return; }
+  if (st.wps) parts.push(st.wps + ' words/s');
+  if (st.words) parts.push(st.words + ' words');
+  if (st.wait != null && st.wait >= 3) parts.push('first word after ' + Math.round(st.wait) + ' s');
+  if (st.stopped) parts.push('stopped');
+  if (st.finish === 'length') parts.push('hit the length limit');
+  if (st.model) parts.push(modelName(st.model));
+  meta.textContent = '';
+  if (b.text) {
+    var c = document.createElement('button'); c.className = 'icon-btn'; c.innerHTML = icon('copy', 16);
+    c.setAttribute('aria-label', 'Copy answer'); c.title = 'Copy';
+    c.onclick = function () { copyText(b.text); };
+    meta.appendChild(c);
+  }
+  var sp = document.createElement('span'); sp.textContent = parts.join(' \u00b7 ');
+  var tips = [];
+  if (st.tps) tips.push(st.tps + ' tokens/s');
+  if (st.prompt != null) tips.push(st.prompt + ' new prompt tokens');
+  if (st.cached != null) tips.push(st.cached + ' reused from cache');
+  if (tips.length) sp.title = tips.join(', ');
+  meta.appendChild(sp);
+  meta.hidden = !(b.text || parts.length);
+}
+function showError(b, text, retry) {
+  setStatus(b, null);
+  var d = document.createElement('div'); d.className = 'err'; d.textContent = text;
+  if (retry) {
+    var r = document.createElement('button'); r.textContent = 'Retry';
+    r.onclick = function () {
+      if (S.busy || S.remote) return;
+      if (b.userEl) b.userEl.remove();
+      b.el.remove();
+      send(retry);
+    };
+    d.appendChild(r);
+  }
+  b.el.appendChild(d);
+  scrollDown();
+}
+function finishBot(b, st) {
+  setStatus(b, null);
+  if (st.discarded) { S.chatId = null; setHash(null); }
+  else if (st.id && st.id !== S.chatId) { S.chatId = st.id; setHash(st.id); }
+  if (b.errorText) showError(b, b.errorText, b.text ? null : b.retry);
+  b.stats = st.memory ? null : st;
+  if (!st.memory && st.turn != null && (st.id || S.chatId)) {
+    saveExtras(st.id || S.chatId, st.turn, { sources: b.sources, recall: compactRecall(b.recall), research: compactResearch(b.research), stats: { wps: st.wps, words: st.words, wait: st.wait, stopped: st.stopped, finish: st.finish, model: st.model, tps: st.tps, prompt: st.prompt, cached: st.cached } });
+  }
+  renderBot(b); renderSources(b); renderResearch(b); renderMeta(b);
+}
+
+/* ---------- extras (sources, recalled chats, speed) per chat turn, kept in this browser ---------- */
+function compactRecall(r) {
+  return r ? { searched: r.searched, mode: r.mode, time: r.time || null, terms: r.terms || [], items: (r.items || []).map(function (it) {
+    return { id: it.id, chat: it.chat, title: it.title, when: it.when, snippet: it.snippet, note: it.note };
+  }) } : undefined;
+}
+function getExtras(id) { var all = LS.get('extras', {}); return all[id] || {}; }
+function saveExtras(id, turn, x) {
+  var all = LS.get('extras', {}), e = all[id] || {};
+  e[turn] = x; delete all[id]; all[id] = e;
+  var keys = Object.keys(all);
+  while (keys.length > 80) delete all[keys.shift()];
+  LS.set('extras', all);
+}
+function dropExtras(id) { var all = LS.get('extras', {}); delete all[id]; LS.set('extras', all); }
+
+function copyText(t) {
+  function fallback() {
+    var ta = document.createElement('textarea');
+    ta.value = t; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.top = '-1000px'; ta.style.fontSize = '16px';
+    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, t.length);
+    var ok = false; try { ok = document.execCommand('copy'); } catch (e) { /* ignore */ }
+    ta.remove();
+    toast(ok ? 'Copied' : 'Copy failed: select the text by hand.');
+  }
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(t).then(function () { toast('Copied'); }, fallback);
+  else fallback();
+}
+
+/* ---------- sending ---------- */
+function readLines(resp, cb) {
+  if (!resp.body || !resp.body.getReader) {
+    return resp.text().then(function (t) {
+      t.split('\n').forEach(function (l) { l = l.trim(); if (l) { try { cb(JSON.parse(l)); } catch (e) { /* skip */ } } });
+    });
+  }
+  var reader = resp.body.getReader(), dec = new TextDecoder(), buf = '';
+  function pump() {
+    return reader.read().then(function (r) {
+      if (r.done) {
+        buf += dec.decode();
+        if (buf.trim()) { try { cb(JSON.parse(buf)); } catch (e) { /* skip */ } }
+        return;
+      }
+      buf += dec.decode(r.value, { stream: true });
+      var i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        var line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (line) { var ev = null; try { ev = JSON.parse(line); } catch (e) { /* skip */ } if (ev) cb(ev); }
+      }
+      return pump();
+    });
+  }
+  return pump();
+}
+/* Events of the request this page is attached to (never called after detach()). */
+function onEvent(req, ev) {
+  var b = req.b;
+  switch (ev.type) {
+    case 'gen':
+      req.gen = ev.gen;
+      if (req.stopped) sendStop(req);   // Stop was tapped before the server said which answer
+      loadChatListSoon();
+      break;
+    case 'chat':
+      req.chatSeen = true; req.queued = false;
+      if (ev.id !== S.chatId) { S.chatId = ev.id; S.archived = false; setHash(ev.id); }
+      loadChatListSoon();   // spinner in the list
+      break;
+    case 'status':
+      if (ev.phase === 'queue') req.queued = true;
+      if (!b.text) setStatus(b, ev.phase === 'search' ? researchStatus(b.research, ev.text) : ev.text);
+      break;
+    case 'research': b.research = researchState(b.research, ev); renderResearch(b, ev.stage === 'planning' || ev.stage === 'planned'); break;
+    case 'notice': addNotice(b, ev.text, ev.detail); break;
+    case 'sources': b.sources = ev.items || []; renderSources(b); break;
+    case 'recall': b.recall = ev; renderRecall(b, true); break;
+    case 'delta':
+      var first = !b.text;
+      if (first) setStatus(b, null);
+      b.text += ev.text; scheduleRender(b);
+      if (first && b.research) renderResearch(b);
+      break;
+    case 'memory': setStatus(b, null); b.memory = true; b.text = ev.text; renderBot(b); break;
+    case 'error': b.errorText = ev.text; break;
+    case 'done': b.finished = true; finishBot(b, ev); break;
+  }
+}
+function send(retry) {
+  if (S.busy) return;
+  if (S.remote) { toast('Nano is still answering in this chat. Wait for it, or stop it first.'); return; }
+  var text = retry ? retry.text : $('input').value.trim();
+  var photo = retry ? retry.photo : S.photo;
+  var withRecall = retry ? !!retry.recall : S.recall;
+  if (!text && !photo) return;
+  var m = currentModel();
+  if (photo && !m.photos) { toast(m.name + ' can\u2019t see photos. Pick a photo model first.'); return; }
+  if (S.view !== 'chat') showView('chat');
+  stopPoll();
+  $('empty').hidden = true;
+  var userEl = addUser(text, photo ? photo.data : null);
+  userEl.classList.add('fresh');
+  if (!retry) { $('input').value = ''; autoGrow(); clearPhoto(); }
+  S.recall = false;   // the Recall chip counts for one message
+  var b = addBot();
+  b.el.classList.add('fresh');
+  b.userEl = userEl; b.retry = { text: text, photo: photo, recall: withRecall };
+  setStatus(b, photo ? 'Sending the photo\u2026' : 'Sending\u2026');
+  var ctrl = window.AbortController ? new AbortController() : null;
+  var req = { b: b, ctrl: ctrl, gen: null, stopped: false, detached: false, queued: false, chatSeen: false };
+  S.req = req; S.busy = true; S.stick = true;
+  updateComposer(); scrollDown(true);
+  if (coarse) $('input').blur();
+  var started = false;
+  fetch('api/chat', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: S.chatId, model: m.id, text: text, image: photo ? photo.data : null, search: S.search, recall: withRecall }),
+    signal: ctrl ? ctrl.signal : undefined
+  }).then(function (resp) {
+    if (!resp.ok) {
+      return resp.json().catch(function () { return null; }).then(function (j) { throw new Error((j && j.error) || ('Server error ' + resp.status)); });
+    }
+    started = true;
+    return readLines(resp, function (ev) { if (!req.detached) onEvent(req, ev); }).then(function () {
+      if (!b.finished && !req.detached) throw new Error('lost');
+    });
+  }).catch(function (e) {
+    if (req.detached || b.finished) return;   // the user moved on: no error, no "(stopped)"
+    if (req.stopped) { finishBot(b, { stopped: true, id: S.chatId }); return; }
+    if (started && req.chatSeen && S.chatId) {
+      setStatus(b, 'Connection lost. The Nano keeps writing; this chat reloads when the answer is ready\u2026');
+      startPoll(S.chatId);
+      return;
+    }
+    var msg = (e && e.message) || 'Something went wrong.';
+    if (e && (e.name === 'TypeError' || msg === 'lost')) msg = 'Can\u2019t reach Nano Chat. Are you on the home Wi\u2011Fi?';
+    showError(b, msg, b.retry);
+  }).then(function () {
+    if (S.req !== req) return;   // detached: this page has moved on
+    S.req = null; S.busy = false;
+    updateComposer();
+    setTimeout(loadModels, 400);
+    loadChatList();
+  });
+}
+function sendStop(req) {
+  api('api/stop', { method: 'POST', body: { gen: req.gen } }).catch(function () { /* fall back to abort */ });
+}
+function stop() {
+  if (!S.busy && S.remote) {   // an answer this page is not attached to: stop it by its id
+    var r = S.remote;
+    if (r.stopping) return;
+    r.stopping = true; updateComposer();
+    api('api/stop', { method: 'POST', body: r.gen ? { gen: r.gen } : {} }).catch(function () { r.stopping = false; updateComposer(); });
+    return;
+  }
+  var req = S.req;
+  if (!req || req.stopped) return;
+  req.stopped = true; updateComposer();
+  if (req.gen) sendStop(req);   // else sent as soon as the 'gen' event arrives
+  setTimeout(function () { if (S.req === req && req.ctrl) req.ctrl.abort(); }, 5000);
+}
+/* Leave the answer this page is streaming (opening another chat or a new one): the Nano
+   keeps writing and saves it, like when the phone is locked. No /api/stop, no error. */
+function detach() {
+  var req = S.req;
+  if (!req) return;
+  S.req = null; S.busy = false;
+  req.detached = true;
+  setStatus(req.b, null);
+  if (req.b.raf) { cancelAnimationFrame(req.b.raf); req.b.raf = 0; }
+  if (req.ctrl) req.ctrl.abort();
+  updateComposer();
+  if (!req.stopped) toast(req.queued ? 'Your message waits its turn and is answered in the background.' : 'Nano keeps answering in the background.');
+  loadChatListSoon();
+}
+
+/* ---------- chats ---------- */
+function setHash(id) {
+  try { history.replaceState(null, '', id ? '#' + id : location.pathname + location.search); } catch (e) { /* ignore */ }
+  markActive();
+}
+function markActive() {
+  var rows = document.querySelectorAll('.chat-row');
+  for (var i = 0; i < rows.length; i++) rows[i].classList.toggle('active', rows[i].dataset.id === S.chatId && S.view === 'chat');
+  $('memBtn').classList.toggle('active', S.view === 'memory');
+  $('sysBtn').classList.toggle('active', S.view === 'system');
+}
+function whenLabel(c) {
+  var d = c.mtime ? new Date(c.mtime * 1000) : null;
+  if (c.archived || !d) return c.when || '';
+  var now = new Date(), y = new Date(now.getTime() - 86400000);
+  var hm = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+  if (d.toDateString() === now.toDateString()) return 'Today ' + hm;
+  if (d.toDateString() === y.toDateString()) return 'Yesterday ' + hm;
+  return d.getDate() + ' ' + MON[d.getMonth()] + (d.getFullYear() !== now.getFullYear() ? ' ' + d.getFullYear() : '') + ', ' + hm;
+}
+var lpAt = 0;   // when the last long-press opened the sheet: its touch must not also open the chat
+function chatRow(c) {
+  var row = document.createElement('div'); row.className = 'chat-row'; row.dataset.id = c.id;
+  var open = document.createElement('button'); open.className = 'chat-open';
+  var t = document.createElement('span'); t.className = 't'; t.textContent = c.title;
+  var d = document.createElement('span'); d.className = 'd'; d.textContent = whenLabel(c);
+  open.appendChild(t); open.appendChild(d);
+  open.onclick = function (e) { if (Date.now() - lpAt < 700) { e.preventDefault(); return; } openChat(c.id); };
+  row.appendChild(open);
+  if (c.busy) {
+    var sp = document.createElement('span'); sp.className = 'row-busy';
+    sp.setAttribute('role', 'img'); sp.setAttribute('aria-label', 'Nano is answering'); sp.title = 'Nano is answering';
+    sp.innerHTML = '<span class="spin"></span>';
+    row.appendChild(sp);
+  }
+  longPress(row, c);
+  return row;
+}
+/* ~500 ms touch on a row (or right-click / context-menu key) opens the chat actions sheet.
+   Moving the finger more than ~10 px (scrolling the list) cancels it. */
+function longPress(row, c) {
+  var timer = null, x0 = 0, y0 = 0;
+  function cancel() {
+    clearTimeout(timer); timer = null;
+    row.classList.remove('pressing');
+    if (S.pressRow === row) S.pressRow = null;
+  }
+  row.addEventListener('touchstart', function (e) {
+    if (e.touches.length !== 1) { cancel(); return; }
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY;
+    clearTimeout(timer);
+    S.pressRow = row; row.classList.add('pressing');
+    timer = setTimeout(function () {
+      timer = null; row.classList.remove('pressing'); S.pressRow = null;
+      lpAt = Date.now();
+      try { if (navigator.vibrate) navigator.vibrate(10); } catch (err) { /* not on iOS */ }
+      openSheet(c);
+    }, 500);
+  }, { passive: true });
+  row.addEventListener('touchmove', function (e) {
+    if (!timer) return;
+    var dx = e.touches[0].clientX - x0, dy = e.touches[0].clientY - y0;
+    if (dx * dx + dy * dy > 100) cancel();
+  }, { passive: true });
+  row.addEventListener('touchend', function (e) {
+    if (Date.now() - lpAt < 700) e.preventDefault();   // no click on release after a long-press
+    cancel();
+  });
+  row.addEventListener('touchcancel', cancel);
+  row.addEventListener('contextmenu', function (e) { e.preventDefault(); cancel(); openSheet(c); });
+}
+function loadChatListSoon() { clearTimeout(S.listSoon); S.listSoon = setTimeout(loadChatList, 150); }
+function listTick() {
+  S.listTimer = null;
+  if (document.hidden) { S.listTimer = setTimeout(listTick, 4000); return; }
+  loadChatList();
+}
+function loadChatList() {
+  clearTimeout(S.listTimer); S.listTimer = null;
+  return api('api/chats').then(function (r) {
+    var chats = r.chats || [];
+    S.busyIds = {};
+    chats.forEach(function (c) { if (c.busy) S.busyIds[c.id] = true; });
+    // poll lightly while any answer runs or waits (they can finish while this page is elsewhere)
+    if ((r.active > 0 || Object.keys(S.busyIds).length) && !S.listTimer) S.listTimer = setTimeout(listTick, 4000);
+    var sig = JSON.stringify(chats);
+    if (sig === S.listSig) { markActive(); return; }
+    if (S.pressRow) { if (!S.listTimer) S.listTimer = setTimeout(listTick, 1000); return; }   // not under a finger
+    S.listSig = sig;
+    renderChatList(chats);
+  }).catch(function () { S.listSig = ''; $('chatList').innerHTML = '<div class="side-empty">Could not load chats.</div>'; });
+}
+function renderChatList(chats) {
+  var list = $('chatList'), top = list.scrollTop, oldDet = list.querySelector('details'), detOpen = !!(oldDet && oldDet.open);
+  list.textContent = '';
+  var active = chats.filter(function (c) { return !c.archived; }), arch = chats.filter(function (c) { return c.archived; });
+  if (!chats.length) { list.innerHTML = '<div class="side-empty">No chats yet.</div>'; return; }
+  if (active.length) {
+    var l = document.createElement('div'); l.className = 'side-label'; l.textContent = 'Chats'; list.appendChild(l);
+    active.forEach(function (c) { list.appendChild(chatRow(c)); });
+  }
+  if (arch.length) {
+    var det = document.createElement('details');
+    det.innerHTML = '<summary class="side-label">Archived (' + arch.length + ')</summary><div class="side-note">Moved here by the nightly memory job. Sending a message in one continues it as a new chat.</div>';
+    arch.forEach(function (c) { det.appendChild(chatRow(c)); });
+    det.open = detOpen;
+    list.appendChild(det);
+  }
+  if (active.length && !LS.get('sheetSeen', false)) {   // until the actions sheet has been used once
+    var h = document.createElement('div'); h.className = 'side-hint';
+    h.textContent = coarse ? 'Long-press a chat to delete it' : 'Right-click a chat to delete it';
+    list.appendChild(h);
+  }
+  list.scrollTop = top;
+  markActive();
+}
+function isBusy(id) {
+  return !!(S.busyIds[id] || (S.req && S.chatId === id) || (S.remote && S.remote.id === id));
+}
+
+/* ---------- chat actions sheet ---------- */
+var sheetChat = null, sheetFrom = null, sheetT = null;
+function sheetOpen() { return $('sheetWrap').classList.contains('open'); }
+function openSheet(c) {
+  if (sheetOpen() && sheetChat && sheetChat.id === c.id) return;
+  sheetChat = c; sheetFrom = document.activeElement;
+  if (!LS.get('sheetSeen', false)) { LS.set('sheetSeen', true); var h = document.querySelector('.side-hint'); if (h) h.remove(); }
+  $('sheetTitle').textContent = c.title;
+  var del = $('sheetDel'), note = '';
+  if (c.archived) {
+    note = 'Archived chats belong to the nightly memory job, so they can\u2019t be deleted here.';
+    del.hidden = true;
+  } else {
+    del.hidden = false; del.disabled = isBusy(c.id);
+    if (del.disabled) note = 'Nano is answering in this chat. Stop the answer first, then delete it.';
+  }
+  $('sheetNote').textContent = note; $('sheetNote').hidden = !note;
+  var wrap = $('sheetWrap');
+  clearTimeout(sheetT); wrap.hidden = false;
+  void wrap.offsetWidth;   // start the slide-up from the closed state
+  wrap.classList.add('open');
+  try { $('sheetCancel').focus({ preventScroll: true }); } catch (e) { $('sheetCancel').focus(); }
+}
+function closeSheet() {
+  var wrap = $('sheetWrap');
+  if (!sheetOpen()) return;
+  wrap.classList.remove('open'); sheetChat = null;
+  clearTimeout(sheetT); sheetT = setTimeout(function () { if (!sheetOpen()) wrap.hidden = true; }, 260);
+  if (!coarse && sheetFrom && sheetFrom.isConnected && sheetFrom.focus) sheetFrom.focus();
+  sheetFrom = null;
+}
+function viewPhoto(src) { $('viewerImg').src = src; $('viewer').hidden = false; }
+function closeViewer() { $('viewer').hidden = true; $('viewerImg').removeAttribute('src'); }
+/* same patterns as nano_chat.py and compact.py: these turns are memory commands */
+var MEMORY_CMD_RE = /^(?:please\s+)?(?:remember\s*(?:that\b|:)|forget\b)/i;
+/* soft: a poll re-render (answer finished): keep the reader's scroll position */
+function renderChat(c, soft) {
+  stopPoll(); S.remote = null;
+  S.chatId = c.id; S.archived = !!c.archived;
+  setHash(c.id);
+  var keep = soft && !S.stick ? $('scroller').scrollTop : null;
+  $('msgs').textContent = '';
+  $('empty').hidden = true;
+  var ex = getExtras(c.id), turn = 0, cmd = false;
+  c.messages.forEach(function (m) {
+    if (m.role === 'user') {
+      var photo = m.text.indexOf('[photo]') === 0;
+      cmd = !photo && MEMORY_CMD_RE.test(m.text);
+      addUser(photo ? m.text.slice(7).trim() : m.text, m.photo || null, photo);
+    } else {
+      var b = addBot(), x = ex[turn] || {};
+      b.text = m.text; b.sources = x.sources || []; b.recall = x.recall || null; b.research = x.research || null; b.stats = x.stats || null; b.memory = cmd;
+      b.finished = true;
+      renderRecall(b, false); renderResearch(b); renderBot(b); renderSources(b); renderMeta(b);
+      turn++;
+    }
+  });
+  if (c.archived) {
+    var n = document.createElement('div'); n.className = 'sysnote';
+    n.textContent = 'This chat is archived. Sending a message continues it as a new chat.';
+    $('msgs').appendChild(n);
+  }
+  if (c.busy) {
+    // answered on the Nano right now (this page left it, or was reloaded): look like the
+    // normal streaming view, with the text so far, and the composer's Stop button
+    var p = c.pending || '', ph = p.indexOf('[photo]') === 0;
+    addUser(ph ? p.slice(7).trim() : p, c.pending_photo || null, ph);
+    S.remote = { id: c.id, gen: c.gen || null, b: addBot(), stopping: false };
+    updateRemote(c);
+    startPoll(c.id);
+  }
+  updateComposer();
+  if (keep != null) $('scroller').scrollTop = keep;
+  else { S.stick = true; scrollDown(true); }
+}
+function updateRemote(c) {
+  var r = S.remote, w = r.b;
+  if (c.gen) r.gen = c.gen;
+  if (c.elapsed != null) w.t0 = Date.now() - c.elapsed * 1000;   // counts from when it really started
+  if (c.recall && !w.recall) { w.recall = c.recall; renderRecall(w, true); }
+  if (c.research) { var fr = !w.research; w.research = c.research; renderResearch(w, fr); }
+  if (c.sources && c.sources.length && !w.sources.length) { w.sources = c.sources; renderSources(w); }
+  if (c.partial) {
+    if (!w.text) setStatus(w, null);
+    if (c.partial !== w.text) { w.text = c.partial; renderBot(w); }
+  } else {
+    setStatus(w, c.queued ? 'Waiting for another answer to finish\u2026' : (researchStatus(w.research, null) || c.status || 'Still answering\u2026'));
+  }
+}
+function openChat(id) {
+  if (!leaveMemoryOk()) return;
+  closeSide();
+  if (S.req && S.chatId === id) { showView('chat'); return; }   // its answer is streaming right here
+  detach(); stopPoll(); S.remote = null; updateComposer();
+  showView('chat');
+  var seq = ++S.openSeq;
+  api('api/chats/' + encodeURIComponent(id)).then(function (c) { if (seq === S.openSeq) renderChat(c); }).catch(function (e) {
+    if (seq !== S.openSeq) return;
+    if (e.status === 404) { toast('That chat is gone (archived or deleted).'); dropExtras(id); newChat(); loadChatList(); }
+    else toast(e.message);
+  });
+}
+function clearThread() {
+  stopPoll(); S.remote = null; S.openSeq++;
+  S.chatId = null; S.archived = false; setHash(null);
+  $('msgs').textContent = ''; $('empty').hidden = false;
+  updateComposer();
+}
+function newChat() {
+  if (!leaveMemoryOk()) return;
+  detach(); clearThread();
+  showView('chat'); closeSide();
+  if (!coarse) $('input').focus();
+}
+/* confirmed in the actions sheet */
+function deleteChat(c) {
+  api('api/chats/' + encodeURIComponent(c.id), { method: 'DELETE' }).then(function () {
+    dropExtras(c.id);
+    if (S.chatId === c.id && !S.req) clearThread();
+    loadChatList(); toast('Chat deleted.');
+  }).catch(function (e) { toast(e.message); loadChatList(); });
+}
+function startPoll(id) {
+  stopPoll();
+  var inFlight = false;
+  S.poll = setInterval(function () {
+    if (S.chatId !== id || S.busy || inFlight || document.hidden) return;
+    inFlight = true;
+    api('api/chats/' + encodeURIComponent(id)).then(function (c) {
+      if (S.chatId !== id || S.busy || !S.poll) return;
+      if (!c.busy) { keepRemoteExtras(c); renderChat(c, true); loadModels(); loadChatList(); }
+      else if (S.remote && S.remote.id === id) updateRemote(c);
+      else renderChat(c, true);   // after "connection lost": follow it like a reopened chat
+    }).catch(function (e) {
+      if (e.status === 404) { stopPoll(); S.remote = null; updateComposer(); }
+    }).then(function () { inFlight = false; });
+  }, 2000);
+}
+function stopPoll() { if (S.poll) { clearInterval(S.poll); S.poll = null; } }
+/* an answer this page followed by polling just got saved: keep its recalled chats like a streamed one */
+function keepRemoteExtras(c) {
+  var r = S.remote, n = 0;
+  if (!r || r.id !== c.id || !(r.b.recall || r.b.research || r.b.sources.length)) return;
+  c.messages.forEach(function (m) { if (m.role === 'assistant') n++; });
+  if (n && !getExtras(c.id)[n - 1]) saveExtras(c.id, n - 1, { recall: compactRecall(r.b.recall), research: compactResearch(r.b.research), sources: r.b.sources });
+}
+
+/* ---------- memory tab ---------- */
+function countWords(t) { return (t.replace(/^#+.*$/gm, ' ').replace(/^\s*[-*]\s/gm, ' ').match(/\S+/g) || []).length; }
+function fillMemory(r) {
+  var t = $('memText');
+  t.disabled = false; t.value = r.text; S.memHash = r.hash; S.memOrig = r.text; S.memGit = r.git;
+  updateMemBar();
+}
+function updateMemBar() {
+  var v = $('memText').value, w = countWords(v), c = $('memCount');
+  c.textContent = w + ' words' + (w > 400 ? ' \u00b7 over the 400-word target: a long memory slows every new chat' : '') +
+    (S.memGit === false ? ' \u00b7 git not available: changes are not versioned' : '');
+  c.classList.toggle('warn', w > 400);
+  $('memSave').disabled = v === S.memOrig;
+}
+/* tab: 'core' | 'notes' (default: the last one used); note: open this chat's note */
+function openMemory(tab, note) {
+  if (S.view !== 'memory' && !leaveMemoryOk()) return;
+  closeSide(); showView('memory');
+  var t = $('memText'); t.disabled = true; t.value = 'Loading\u2026';
+  api('api/memory').then(fillMemory).catch(function (e) { t.value = ''; toast('Could not load memory: ' + e.message); });
+  memTab(tab || S.memTab, true);
+  if (note) openNote(note); else noteBack(true);
+  if (S.memTab !== 'notes') loadNotes();   // only for the count on the tab
+}
+function memTab(tab, quiet) {
+  var was = S.memTab;
+  S.memTab = tab; LS.set('memTab', tab);
+  var notes = tab === 'notes';
+  $('memSeg').dataset.on = tab;
+  $('segCore').setAttribute('aria-selected', notes ? 'false' : 'true');
+  $('segNotes').setAttribute('aria-selected', notes ? 'true' : 'false');
+  $('memCore').hidden = notes; $('memNotes').hidden = !notes;
+  var pane = notes ? $('memNotes') : $('memCore');
+  pane.classList.remove('in');
+  if (!quiet && was !== tab) { void pane.offsetWidth; pane.classList.add('in'); }
+  if (notes) { if (coarse) $('memText').blur(); loadNotes(); }
+}
+
+/* ---------- chat notes: notes/<chat>.md and index.md, read-only ---------- */
+var MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function monthLabel(d) {
+  var m = /^(\d{4})-(\d{2})/.exec(d || '');
+  return m && +m[2] >= 1 && +m[2] <= 12 ? MONTHS_LONG[+m[2] - 1] + ' ' + m[1] : 'Undated';
+}
+function loadNotes() {
+  return api('api/notes').then(function (r) {
+    S.notes = r;
+    var n = (r.notes || []).length;
+    $('notesN').textContent = n ? String(n) : '';
+    if (S.memTab === 'notes' && !S.noteOpen) renderNotes();
+  }).catch(function (e) {
+    if (S.memTab === 'notes' && !S.noteOpen) $('nbItems').innerHTML = '<div class="nb-empty">Could not load the notes: ' + esc(e.message) + '</div>';
+  });
+}
+function noteRow(icn, title, when, sub, attrs) {
+  return '<button class="nb-row" ' + attrs + '>' + (icn ? '<span class="nb-ic">' + icon(icn, 18) + '</span>' : '') +
+    '<span class="nb-main"><span class="nb-t"><b>' + esc(title) + '</b>' + (when ? '<span>' + esc(when) + '</span>' : '') + '</span>' +
+    (sub ? '<span class="nb-s">' + esc(sub) + '</span>' : '') + '</span>' + icon('chev', 18) + '</button>';
+}
+function renderNotes() {
+  var r = S.notes, box = $('nbItems');
+  if (!r) { box.innerHTML = '<div class="nb-empty">Loading\u2026</div>'; return; }
+  if (r.available === false) {
+    box.innerHTML = '<div class="nb-empty">Recall isn\u2019t available on this Nano: ' + esc(r.error || 'recall.py is missing') + '.</div>';
+    return;
+  }
+  var notes = r.notes || [], h = '';
+  if (r.index) h += '<div class="nb-group" style="margin-top:4px">' + noteRow('file', 'index.md', '', 'Table of contents of the notes, newest first', 'data-index="1"') + '</div>';
+  if (!notes.length) {
+    h += '<div class="nb-empty">' + icon('book', 40) + 'No chat notes yet. Each night the memory job archives the day\u2019s chats and writes a short note for each.<br>Asking about an earlier chat works already: Nano searches the chats themselves too.</div>';
+  }
+  var month = null;
+  notes.forEach(function (n) {
+    var m = monthLabel(n.date);
+    if (m !== month) { h += (month ? '</div>' : '') + '<div class="nb-month">' + esc(m) + '</div><div class="nb-group">'; month = m; }
+    h += noteRow('', n.title || 'Chat', cap(n.when), n.summary || (n.topics || []).join(', '), 'data-note="' + esc(n.chat) + '"');
+  });
+  if (month) h += '</div>';
+  box.innerHTML = h;
+}
+function noteTitle(stem) {
+  var all = (S.notes && S.notes.notes) || [];
+  for (var i = 0; i < all.length; i++) if (all[i].chat === stem) return all[i];
+  return null;
+}
+function showDetail(html) {
+  S.noteScroll = S.noteOpen ? S.noteScroll : $('nbScroll').scrollTop;
+  $('nbArt').innerHTML = html;
+  $('nbList').hidden = true;
+  var d = $('nbDetail'); d.hidden = false;
+  d.classList.remove('in'); void d.offsetWidth; d.classList.add('in');
+  $('nbScroll').scrollTop = 0;
+}
+function openNote(stem) {
+  if (S.memTab !== 'notes') memTab('notes', true);
+  S.noteOpen = stem;
+  var known = noteTitle(stem);
+  showDetail('<h2>' + esc(known ? known.title : 'Chat note') + '</h2><p class="nb-meta">Loading\u2026</p>');
+  api('api/notes/' + encodeURIComponent(stem)).then(function (n) {
+    if (S.noteOpen !== stem) return;
+    var src = !n.source || n.source === 'fallback' ? 'made from the transcript' : 'written by ' + modelName(n.source);
+    var h = '<h2>' + esc(n.title || 'Chat') + '</h2><p class="nb-meta">' + esc(cap(n.when || n.date)) + ' \u00b7 ' + esc(src) + '</p>';
+    if ((n.topics || []).length) h += '<div class="nb-tags">' + n.topics.map(function (t) { return '<span class="nb-tag">' + esc(t) + '</span>'; }).join('') + '</div>';
+    function sec(title, lines) {
+      return lines && lines.length ? '<section class="nb-sec"><h6>' + title + '</h6><ul>' + lines.map(function (l) { return '<li>' + inline(l) + '</li>'; }).join('') + '</ul></section>' : '';
+    }
+    h += sec('Summary', n.summary) + sec('Facts &amp; decisions', n.facts);
+    if ((n.related || []).length) {
+      h += '<div class="nb-month" style="margin-top:14px">Related chats</div><div class="nb-rel">' + n.related.map(function (rs) {
+        var k = noteTitle(rs);
+        return noteRow('', k ? k.title : rs, k ? cap(k.when) : '', k ? k.summary : '', 'data-note="' + esc(rs) + '"');
+      }).join('') + '</div>';
+    }
+    h += '<div class="nb-acts">' + (n.chat_id ? '<button class="btn primary" data-chat="' + esc(n.chat_id) + '">Open chat</button>' : '') +
+      '<button class="btn" data-file="1" aria-expanded="false">Show file</button></div><pre class="nb-file" hidden>' + esc(n.text || '') + '</pre>';
+    $('nbArt').innerHTML = h;
+  }).catch(function (e) {
+    if (S.noteOpen !== stem) return;
+    $('nbArt').innerHTML = '<h2>Chat note</h2><p class="nb-meta">' + esc(e.message) + '</p>';
+  });
+}
+function openIndex() {
+  S.noteOpen = 'index.md';
+  var text = (S.notes && S.notes.index) || '';
+  var body = md(text).replace(/\[\[([A-Za-z0-9][A-Za-z0-9._ -]{0,120})\]\]/g, function (m, stem) {
+    return '<a href="#" class="nb-ref" data-note="' + esc(stem) + '">open</a>';
+  });
+  showDetail('<div class="nb-idx"><p class="nb-meta">memory/index.md \u00b7 rewritten each night</p><div class="md">' + body + '</div></div>');
+}
+function noteBack(quiet) {
+  var was = S.noteOpen;
+  S.noteOpen = null;
+  $('nbDetail').hidden = true;
+  var l = $('nbList'); l.hidden = false;
+  if (S.memTab === 'notes') renderNotes();
+  l.classList.remove('in');
+  if (!quiet && was) { void l.offsetWidth; l.classList.add('in'); $('nbScroll').scrollTop = S.noteScroll || 0; }
+}
+function notesClick(e) {
+  var t = e.target.closest && e.target.closest('[data-note],[data-index],[data-chat],[data-file]');
+  if (!t) return;
+  e.preventDefault();
+  if (t.dataset.note) openNote(t.dataset.note);
+  else if (t.dataset.index) openIndex();
+  else if (t.dataset.chat) openChat(t.dataset.chat);
+  else if (t.dataset.file) {
+    var pre = $('nbArt').querySelector('.nb-file'), show = pre.hidden;
+    pre.hidden = !show; t.textContent = show ? 'Hide file' : 'Show file'; t.setAttribute('aria-expanded', show ? 'true' : 'false');
+    if (show) pre.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+}
+function saveMemory() {
+  $('memSave').disabled = true;
+  api('api/memory', { method: 'PUT', body: { text: $('memText').value, hash: S.memHash } }).then(function (r) {
+    fillMemory(r); toast(r.git ? 'Memory saved and committed to git.' : 'Memory saved.');
+  }).catch(function (e) {
+    if (e.status === 409 && e.data) {
+      if (confirm('Memory changed on the Nano since you opened it.\nLoad the new version? Your edits here will be lost.')) fillMemory(e.data);
+      else updateMemBar();
+    } else { toast(e.message); updateMemBar(); }
+  });
+}
+function leaveMemoryOk() {
+  if (S.view !== 'memory' || $('memText').disabled || $('memText').value === S.memOrig) return true;
+  return confirm('Discard your unsaved memory edits?');
+}
+
+/* ---------- "How it works": live system monitor ----------
+   Polls GET /api/system every 2 s, only while this view is open and the page is visible
+   (stops on leaving the view, locking the phone or switching apps). Draws with CSS only. */
+ICONS.pulse = '<path d="M3 12h4l3-8 4 16 3-8h4"/>';
+ICONS.info = '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>';
+ICONS.spark = '<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3"/>';
+ICONS.folder = '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>';
+ICONS.file = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>';
+ICONS.db = '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>';
+ICONS.image = '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/>';
+ICONS.archive = '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/>';
+ICONS.eye = '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>';
+ICONS.pen = '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>';
+ICONS.moon = '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>';
+ICONS.chev = '<path d="m6 9 6 6 6-6"/>';
+
+var SysMon = (function () {
+  var POLL_MS = 2000, RING = 169.65, T_MIN = 20, T_MAX = 105;
+  var on = false, timer = 0, ctrl = null, token = 0;
+  var seq = 0, snap = null, recvAt = 0, built = false, fails = 0;
+  var rows = {}, order = [], shut = {}, hits = {}, feedN = 0;
+
+  function sm(id) { return $('sm' + id); }
+  function pct(x) { return x == null ? null : Math.max(0, Math.min(100, x)); }
+  function gb(b) { return b == null ? '–' : (b >= 1e9 ? (b / 1073741824).toFixed(2) + ' GB' : Math.round(b / 1048576) + ' MB'); }
+  function size(b) {
+    if (b == null) return '';
+    if (b < 1024) return b + ' B';
+    if (b < 1048576) return (b / 1024).toFixed(b < 10240 ? 1 : 0) + ' KB';
+    if (b < 1073741824) return (b / 1048576).toFixed(b < 10485760 ? 1 : 0) + ' MB';
+    return (b / 1073741824).toFixed(2) + ' GB';
+  }
+  function n0(x) { return x == null ? '–' : String(Math.round(x)); }
+  // seconds since a server timestamp, corrected for the time since the reply arrived
+  function age(t) { return snap ? Math.max(0, snap.now - t + (Date.now() - recvAt) / 1000) : 0; }
+  function ago(t) {
+    if (!t) return '';
+    var s = age(t);
+    if (s < 3) return 'just now';
+    if (s < 60) return Math.round(s) + ' s ago';
+    if (s < 3600) return Math.round(s / 60) + ' min ago';
+    if (s < 86400) return Math.round(s / 3600) + ' h ago';
+    var d = new Date(t * 1000);
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  }
+  function clock(t) { return new Date(t * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' }); }
+  function setText(el, s) { if (el && el.textContent !== s) el.textContent = s; }
+  function setHTML(el, s) { if (el && el._h !== s) { el._h = s; el.innerHTML = s; } }
+  function ring(id, p, color) {
+    var el = sm(id);
+    el.style.strokeDashoffset = String(RING * (1 - (p == null ? 0 : p / 100)));
+    if (color) el.style.stroke = color;
+  }
+  function uptime(s) {
+    if (s == null) return '';
+    var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    return 'up ' + (d ? d + ' d ' + h + ' h' : h ? h + ' h ' + m + ' min' : m + ' min');
+  }
+  // event colour class: w = written by a chat, r = read, n = nightly job, o = other/removed
+  function kind(e) {
+    if (e.action === 'read') return 'r';
+    if (e.by === 'nightly') return 'n';
+    if (e.by === 'other' || e.action === 'removed') return 'o';
+    return 'w';
+  }
+
+  /* ----- polling: only while open and visible ----- */
+  function open() {
+    if (on) return;
+    on = true; fails = 0;
+    if (!built) build();
+    poll();
+  }
+  function close() { on = false; stop(); }
+  function stop() {
+    token++;
+    clearTimeout(timer); timer = 0;
+    if (ctrl) { try { ctrl.abort(); } catch (e) {} ctrl = null; }
+  }
+  function poll() {
+    stop();
+    if (!on || document.hidden) return;
+    var my = token;
+    ctrl = window.AbortController ? new AbortController() : null;
+    fetch('api/system?since=' + seq, { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (d) { if (my === token) { fails = 0; render(d); } })
+      .catch(function (e) {
+        if (my !== token) return;
+        fails++;
+        var el = sm('Err'); el.hidden = false;
+        el.textContent = 'Can\u2019t reach Nano Chat right now. Trying again\u2026';
+      })
+      .then(function () {
+        if (my !== token || !on || document.hidden) return;
+        ctrl = null;
+        timer = setTimeout(poll, fails ? Math.min(POLL_MS * (1 + fails), 10000) : POLL_MS);
+      });
+  }
+  document.addEventListener('visibilitychange', function () { if (on) { if (document.hidden) stop(); else poll(); } });
+  window.addEventListener('pagehide', function () { stop(); });
+  window.addEventListener('pageshow', function () { if (on) poll(); });
+
+  /* ----- static parts ----- */
+  function build() {
+    built = true;
+    var els = sm('').querySelectorAll('[data-icon]');
+    for (var i = 0; i < els.length; i++) {
+      if (!els[i].firstChild || els[i].firstChild.nodeName !== 'svg') {
+        els[i].insertAdjacentHTML('afterbegin', icon(els[i].dataset.icon, +els[i].dataset.size || 18));
+      }
+    }
+    sm('Tree').addEventListener('click', function (e) {
+      var b = e.target.closest && e.target.closest('button.sm-tr');
+      if (!b) return;
+      var p = b.dataset.p;
+      shut[p] = !shut[p];
+      if (snap) renderTree(snap.tree);
+    });
+  }
+
+  /* ----- render ----- */
+  function render(d) {
+    snap = d; recvAt = Date.now();
+    sm('Err').hidden = true;
+    sm('Demo').hidden = !d.demo;
+    var fresh = [];
+    (d.events || []).forEach(function (e) { if (e.seq > seq) fresh.push(e); });
+    if (d.seq != null) seq = d.seq;
+    renderAI(d.ai || {});
+    renderVitals(d);
+    renderCpu(d.cpu, d.power, d.uptime);
+    renderMem(d.mem, d.procs || []);
+    renderTemps(d.temps || [], d.fan);
+    markHits(fresh);
+    renderTree(d.tree);
+    renderFeed(fresh);
+    var c = d.cost || {};
+    setHTML(sm('Foot'), (d.demo ? 'Demo values generated on this computer. ' : '') +
+      'Read straight from the Nano\u2019s /proc and /sys every 2 seconds, only while this screen is open; it stops when you leave or lock the phone.' +
+      (c.cpu_ms != null ? ' Last reading: <b>' + c.cpu_ms.toFixed(1) + ' ms</b> of CPU.' : ''));
+  }
+
+  // what the answer is doing before its first word (the status phase nano_chat.py sent the page)
+  var PHASE = { search: 'Searching the web', photo: 'Looking at the photo', load: 'Loading the model', queue: 'Waiting its turn' };
+  function renderAI(a) {
+    var g = a.gen, st = a.state || 'offline', model = (g && g.model) || a.loaded;
+    sm('Orb').dataset.s = st;
+    setText(sm('Model'), a.online === false ? 'AI engine offline' : (model || 'No model loaded'));
+    var s;
+    if (st === 'offline') s = a.error ? esc(a.error) : 'llama-server is not answering.';
+    else if (st === 'loading') s = '<b>Loading the model</b> into memory\u2026';
+    else if (st === 'queued') s = '<b>Waiting</b> for the answer before it';
+    else if (st === 'reading') s = '<b>' + (PHASE[g && g.phase] || 'Reading your message') + '</b>' + (g && g.elapsed != null ? ' \u00b7 <span>' + Math.round(g.elapsed) + ' s</span>' : '');
+    else if (st === 'writing') s = '<b>Writing an answer</b>' + (g && g.tps ? ' \u00b7 <span>' + g.tps.toFixed(1) + ' tokens/s</span>' : '') + (g && g.elapsed != null ? ' \u00b7 <span>' + Math.round(g.elapsed) + ' s</span>' : '');
+    else if (st === 'nightly') s = '<b>Nightly memory job</b> is using the model';
+    else s = 'Idle' + (a.last && a.last.tps ? ' \u00b7 last answer <b><span>' + a.last.tps.toFixed(1) + ' tokens/s</span></b>' + (a.last.t ? ', <span>' + ago(a.last.t) + '</span>' : '') : '');
+    setHTML(sm('State'), s);
+    var chips = (a.models || []).map(function (m) {
+      var cls = m.status === 'loaded' ? 'on' : (m.status === 'loading' ? 'on ld' : '');
+      return '<span class="sm-chip ' + cls + '" title="' + esc(m.status) + '"><i></i><span>' + esc(m.id) + '</span></span>';
+    }).join('');
+    setHTML(sm('Chips'), chips);
+    var p = a.proc;
+    setText(sm('Proc'), p ? 'Model process \u00b7 ' + gb(p.rss) + ' RAM' + (p.cpu != null ? ' \u00b7 ' + n0(p.cpu) + '% CPU' : '') : '');
+  }
+
+  function renderVitals(d) {
+    var c = d.cpu || {}, m = d.mem, g = d.gpu, temps = d.temps || [];
+    ring('Rcpu', pct(c.pct));
+    setHTML(sm('Ncpu'), c.pct == null ? '\u2013' : n0(c.pct) + '<small>%</small>');
+    setText(sm('Scpu'), c.mhz ? (c.mhz >= 1000 ? (c.mhz / 1000).toFixed(2) + ' GHz' : c.mhz + ' MHz') : (c.pct == null ? 'measuring' : ''));
+    if (m) {
+      ring('Rram', pct(100 * m.used / m.total));
+      setHTML(sm('Nram'), (m.used / 1073741824).toFixed(1) + '<small>GB</small>');
+      setText(sm('Sram'), 'of ' + (m.total / 1073741824).toFixed(1) + ' GB');
+    }
+    if (g) {
+      ring('Rgpu', pct(g.pct));
+      setHTML(sm('Ngpu'), n0(g.pct) + '<small>%</small>');
+      setText(sm('Sgpu'), g.sleeping ? 'asleep' : (g.mhz ? g.mhz + ' MHz' : ''));
+    } else {
+      ring('Rgpu', 0); setText(sm('Ngpu'), 'n/a'); setText(sm('Sgpu'), 'not readable');
+    }
+    var hot = null;
+    temps.forEach(function (t) { if ((t.id === 'CPU-therm' || t.id === 'GPU-therm') && t.c != null && (!hot || t.c > hot.c)) hot = t; });
+    if (!hot) temps.forEach(function (t) { if (!t.coarse && t.c != null && (!hot || t.c > hot.c)) hot = t; });
+    if (hot) {
+      var col = hot.level === 'hot' ? 'var(--sm-hot)' : hot.level === 'warm' ? 'var(--sm-warm)' : 'var(--sm-ok)';
+      ring('Rtmp', pct(100 * (hot.c - T_MIN) / (T_MAX - T_MIN)), col);
+      setHTML(sm('Ntmp'), Math.round(hot.c) + '<small>\u00b0C</small>');
+      setText(sm('Stmp'), hot.label + ', ' + hot.level);
+    }
+  }
+
+  function renderCpu(c, power, up) {
+    if (!c) return;
+    setText(sm('Clock'), [c.mhz ? (c.mhz / 1000).toFixed(2) + ' GHz' + (c.max_mhz ? ' of ' + (c.max_mhz / 1000).toFixed(2) : '') : '', power ? power.name : ''].filter(Boolean).join(' \u00b7 '));
+    var box = sm('Cores');
+    if (box.childElementCount !== (c.cores || []).length) {
+      box.innerHTML = (c.cores || []).map(function (x) {
+        return '<div class="sm-row"><span class="k">Core ' + (x.id + 1) + '</span><span class="sm-bar"><b></b></span><span class="v"></span></div>';
+      }).join('');
+    }
+    (c.cores || []).forEach(function (x, i) {
+      var row = box.children[i], p = pct(x.pct);
+      row.classList.toggle('off', !x.online);
+      row.querySelector('b').style.width = (p || 0) + '%';
+      row.querySelector('b').style.backgroundColor = p > 90 ? 'var(--sm-warm)' : '';
+      setText(row.querySelector('.v'), !x.online ? 'off' : (p == null ? '\u2013' : n0(p) + '%'));
+    });
+    var la = c.loadavg;
+    setHTML(sm('Load'), (la ? '<span>Load <b>' + la.map(function (v) { return v.toFixed(2); }).join(' \u00b7 ') + '</b> (1, 5, 15 min)</span>' : '') +
+      '<span>' + c.online + ' of ' + c.count + ' cores on</span><span>' + uptime(up) + '</span>');
+  }
+
+  var ROLE = { model: 'AI model', router: 'Model switcher (llama-server)', app: 'Nano Chat (this app)', nightly: 'Nightly memory job' };
+  function renderMem(m, procs) {
+    if (!m) return;
+    var u = 100 * m.used / m.total, c = Math.max(0, Math.min(100 - u, 100 * m.cached / m.total));
+    sm('Mu').style.width = u + '%'; sm('Mc').style.width = c + '%';
+    setText(sm('MemR'), gb(m.available) + ' available');
+    setHTML(sm('MemL'),
+      '<div><i style="background:var(--sm-ram)"></i>In use<b>' + gb(m.used) + '</b></div>' +
+      '<div><i style="background:var(--sm-ram2)"></i>Cache<b>' + gb(m.cached) + '</b></div>' +
+      '<div><i style="background:var(--sm-track)"></i>Free<b>' + gb(m.free) + '</b></div>');
+    var s = m.swap || {};
+    setHTML(sm('Swap'), '<span>Swap <b>' + gb(s.used) + '</b> used</span>' +
+      (s.zram_size ? '<span>compressed RAM (zram) ' + gb(s.zram_used) + '</span>' : '') +
+      (s.file_size ? '<span>swap file ' + gb(s.file_used) + '</span>' : ''));
+    setHTML(sm('Procs'), procs.map(function (p) {
+      return '<div class="sm-proc"><span>' + esc(ROLE[p.role] || p.role) + (p.model ? ' \u00b7 ' + esc(p.model) : '') + '</span><em>' +
+        gb(p.rss) + (p.cpu != null ? ' \u00b7 ' + n0(p.cpu) + '% CPU' : '') + '</em></div>';
+    }).join(''));
+  }
+
+  function tx(c) { return Math.max(0, Math.min(100, 100 * (c - T_MIN) / (T_MAX - T_MIN))); }
+  function renderTemps(temps, fan) {
+    var box = sm('Temps');
+    var sig = temps.map(function (t) { return t.id; }).join();
+    if (box._sig !== sig) {
+      box._sig = sig;
+      box.innerHTML = temps.map(function (t) {
+        var marks = '<i style="left:' + tx(70) + '%"></i>' + (t.throttle && t.throttle !== 70 ? '<i class="t" style="left:' + tx(t.throttle) + '%"></i>' : '');
+        return '<div class="sm-temp' + (t.coarse ? ' coarse' : '') + '"><div class="sm-temp-h"><span>' + esc(t.label) + '</span><b></b></div>' +
+          '<p>' + esc(t.about) + '</p><div class="sm-scale"><b></b>' + marks + '</div></div>';
+      }).join('');
+    }
+    temps.forEach(function (t, i) {
+      var el = box.children[i];
+      el.dataset.l = t.level || 'normal';
+      setText(el.querySelector('b'), t.c == null ? '\u2013' : t.c.toFixed(1) + ' \u00b0C');
+      el.querySelector('.sm-scale>b').style.width = (t.c == null ? 0 : tx(t.c)) + '%';
+    });
+    setText(sm('Fan'), fan ? 'Fan ' + (fan.pct ? n0(fan.pct) + '%' : 'off') : '');
+  }
+
+  /* ----- file tree: keyed rows, so only what changed moves or glows ----- */
+  function markHits(evs) {
+    var now = Date.now();
+    evs.forEach(function (e) {
+      if (age(e.t) > 20) return;          // history from before the screen opened: no glow
+      hits[e.path] = { k: kind(e), at: now };
+      if (e.action === 'moved') hits['memory/archive'] = { k: kind(e), at: now };
+    });
+  }
+  function iconFor(n) {
+    if (n.kind === 'dir') return ['dir', n.path === 'memory/archive' ? 'archive' : n.path === 'photos' ? 'image' : 'folder'];
+    if (/\.sqlite$/.test(n.name)) return ['db', 'db'];
+    if (/\.(jpe?g|png|webp|gif)$/i.test(n.name)) return ['img', 'image'];
+    return ['', 'file'];
+  }
+  function flatten(n, depth, out) {
+    out.push({ n: n, d: depth });
+    if (n.kind === 'dir' && !shut[n.path]) {
+      (n.children || []).forEach(function (c) { flatten(c, depth + 1, out); });
+      if (n.more) out.push({ more: n.more, p: n.path + '/\u2026', d: depth + 1, parent: n });
+    }
+    return out;
+  }
+  function metaFor(n) {
+    if (n.exists === false) return [n.kind === 'dir' ? 'not there yet' : 'not created yet', ''];
+    if (n.kind === 'dir') {
+      var f = n.files != null ? n.files + (n.path === 'photos' ? ' photo' : ' file') + (n.files === 1 ? '' : 's') : '';
+      if (n.files === 0) return ['empty', ''];
+      return [[f, n.bytes != null ? size(n.bytes) : ''].filter(Boolean).join(' \u00b7 '), n.newest_mtime ? 'newest ' + ago(n.newest_mtime) : ''];
+    }
+    return [size(n.size), n.mtime ? ago(n.mtime) : ''];
+  }
+  function renderTree(tree) {
+    if (!tree) return;
+    var box = sm('Tree'), list = flatten(tree, 0, []), seen = {}, now = Date.now();
+    var keep = [], vis = {}, glow = {};
+    list.forEach(function (it) { if (!it.more) vis[it.n.path] = true; });
+    Object.keys(hits).forEach(function (p) {
+      if (now - hits[p].at > 300) return;          // glow once, on the reply that brought it
+      var k = hits[p].k, q = p;
+      while (q && !vis[q]) q = q.indexOf('/') > 0 ? q.slice(0, q.lastIndexOf('/')) : '';
+      glow[q] = ['hit', k];
+      var up = q.indexOf('/') > 0 ? q.slice(0, q.lastIndexOf('/')) : (q ? '' : null);
+      if (up !== null && vis[up] && !glow[up]) glow[up] = ['soft', k];
+    });
+    list.forEach(function (it) {
+      var key = it.more ? it.p : it.n.path;
+      seen[key] = true;
+      var el = rows[key];
+      if (!el) {
+        var isDir = !it.more && it.n.kind === 'dir';
+        el = document.createElement(isDir ? 'button' : 'div');
+        el.className = 'sm-tr new' + (isDir ? ' dir' : '') + (it.more ? ' more' : '');
+        if (isDir) { el.type = 'button'; el.dataset.p = it.n.path; }
+        rows[key] = el;
+        requestAnimationFrame(function () { requestAnimationFrame(function () { el.classList.remove('new'); }); });
+      }
+      el.classList.remove('gone');
+      el.style.setProperty('--d', it.d);
+      var html;
+      if (it.more) {
+        html = '<span class="sm-ic"></span><span class="sm-tn"><span class="n">+ ' + it.more + ' more, not listed</span></span>';
+      } else {
+        var n = it.n, ic = iconFor(n), meta = metaFor(n);
+        html = (n.kind === 'dir' ? '<span class="sm-chev">' + icon('chev', 16) + '</span>' : '') +
+          '<span class="sm-ic ' + ic[0] + '">' + icon(ic[1], 18) + '</span>' +
+          '<span class="sm-tn"><span class="n">' + esc(n.path ? n.name : '~/' + n.name) + '</span>' +
+          (n.label && n.path ? '<span class="l">' + esc(n.label) + '</span>' : '') + '</span>' +
+          '<span class="sm-tm"><span class="s">' + esc(meta[0]) + '</span><span class="a">' + esc(meta[1]) + '</span></span>';
+        el.classList.toggle('miss', n.exists === false);
+        el.classList.toggle('shut', !!shut[n.path]);
+        if (n.kind === 'dir') el.setAttribute('aria-expanded', shut[n.path] ? 'false' : 'true');
+      }
+      setHTML(el, html);
+      // glow: the changed file strongly (or its nearest visible folder), the folder above it softly
+      if (!it.more) {
+        var g = glow[it.n.path];
+        if (g) {
+          el.classList.remove('hit', 'soft', 'w', 'r', 'n', 'o');
+          void el.offsetWidth;            // restart the animation
+          el.classList.add(g[0], g[1]);
+        }
+        var h = hits[it.n.path], liveK = h && now - h.at < 4000 ? h.k : null;
+        el.classList.toggle('live', !!liveK);
+        if (liveK && !g) { el.classList.remove('w', 'r', 'n', 'o'); el.classList.add(liveK); }
+      }
+      keep.push(el);
+    });
+    // rows that went away fade out, then leave
+    Object.keys(rows).forEach(function (key) {
+      if (seen[key]) return;
+      var el = rows[key];
+      delete rows[key];
+      el.classList.add('gone');
+      setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 400);
+    });
+    // put rows in order, touching the DOM only where the order differs
+    var cur = box.firstElementChild;
+    keep.forEach(function (el) {
+      while (cur && cur.classList.contains('gone') && cur !== el) cur = cur.nextElementSibling;
+      if (cur === el) { cur = cur.nextElementSibling; return; }
+      box.insertBefore(el, cur);
+    });
+    for (var p in hits) if (now - hits[p].at > 4000) delete hits[p];
+  }
+
+  /* ----- activity feed: newest on top, slides in ----- */
+  var FEED_MAX = 12;
+  function renderFeed(evs) {
+    var box = sm('Feed');
+    if (!evs.length && !feedN) { setHTML(box, '<li class="sm-empty">Nothing yet. Writes and reads of the app\u2019s files appear here as they happen.</li>'); return; }
+    if (evs.length && !feedN) box.innerHTML = '';
+    evs.forEach(function (e) {
+      var k = kind(e), el = document.createElement('li');
+      var ic = e.action === 'read' ? 'eye' : e.by === 'nightly' ? 'moon' : e.action === 'moved' || /archive/.test(e.path) ? 'archive' : /^photos\//.test(e.path) ? 'image' : 'pen';
+      el.className = 'sm-ev' + (age(e.t) < 20 ? ' new' : '');
+      el._t = e.t; el._by = e.by;
+      el.innerHTML = '<span class="sm-ev-i ' + k + '">' + icon(ic, 16) + '</span><span class="sm-ev-t">' + esc(e.text) +
+        (e.count > 1 ? ' <span style="color:var(--muted)">\u00d7' + e.count + '</span>' : '') + '<span class="sm-ev-m"></span></span>';
+      box.insertBefore(el, box.firstChild);
+      feedN++;
+      if (el.classList.contains('new')) requestAnimationFrame(function () { requestAnimationFrame(function () { el.classList.remove('new'); }); });
+    });
+    while (box.children.length > FEED_MAX) box.removeChild(box.lastChild);
+    var by = { nightly: 'nightly memory job', other: 'outside the app', memory: 'Memory editor' };
+    for (var i = 0; i < box.children.length; i++) {
+      var li = box.children[i], m = li.querySelector('.sm-ev-m');
+      if (m) setText(m, (by[li._by] ? by[li._by] + ' \u00b7 ' : '') + clock(li._t) + ' \u00b7 ' + ago(li._t));
+    }
+  }
+
+  return { open: open, close: close, isOpen: function () { return on; } };
+})();
+
+/* ---------- views & sidebar ---------- */
+/* views: 'chat', 'memory' (core.md editor), 'system' ("How it works" monitor) */
+function showView(v) {
+  S.view = v;
+  $('chatView').hidden = v !== 'chat';
+  $('memView').hidden = v !== 'memory';
+  $('sysView').hidden = v !== 'system';
+  $('modelPill').hidden = v !== 'chat';
+  $('topTitle').hidden = v === 'chat';
+  $('topTitle').textContent = v === 'system' ? 'How it works' : 'Memory';
+  if (v === 'system') SysMon.open(); else SysMon.close();   // polls only while it is shown
+  markActive();
+}
+function openSystem() {
+  if (!leaveMemoryOk()) return;
+  closeSide(); showView('system');
+}
+function openSide() { $('app').classList.add('side-open'); loadChatList(); }
+function closeSide() { $('app').classList.remove('side-open'); }
+
+/* ---------- wiring ---------- */
+function init() {
+  var els = document.querySelectorAll('[data-icon]');
+  for (var i = 0; i < els.length; i++) {
+    els[i].insertAdjacentHTML('afterbegin', icon(els[i].dataset.icon, +els[i].dataset.size || 20));
+  }
+  var input = $('input');
+  input.addEventListener('input', function () { autoGrow(); updateComposer(); });
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !coarse) { e.preventDefault(); if (!S.busy) send(); }
+  });
+  input.addEventListener('paste', function (e) {
+    var items = (e.clipboardData && e.clipboardData.items) || [];
+    for (var k = 0; k < items.length; k++) {
+      if (items[k].kind === 'file' && /^image\//.test(items[k].type)) {
+        e.preventDefault();
+        if (currentModel().photos) setPhotoFile(items[k].getAsFile()); else pickPhoto();
+        return;
+      }
+    }
+  });
+  $('sendBtn').onclick = function () { if (S.busy || S.remote) stop(); else send(); };
+  $('photoBtn').onclick = pickPhoto;
+  $('photoDel').onclick = clearPhoto;
+  $('fileIn').onchange = function (e) { var f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) setPhotoFile(f); };
+  $('searchBtn').onclick = function () {
+    S.search = !S.search; LS.set('search', S.search); updateComposer();
+    toast(S.search ? 'Web search on: the Nano searches the web and reads the best pages before answering.' : 'Web search off.');
+  };
+  // Recall: for the next message only (asking "what did we say about X last time?" works without it)
+  $('recallBtn').onclick = function () {
+    S.recall = !S.recall; updateComposer();
+    toast(S.recall ? 'Recall on for your next message: Nano looks through earlier chats first.' : 'Recall off.');
+  };
+  $('modelSel').onchange = function () {
+    S.model = this.value; LS.set('model', S.model); renderModels();
+    var m = currentModel();
+    if (S.online && m.status !== 'loaded') toast(m.name + ': the first answer takes 20\u201340 s while it loads.');
+  };
+  $('modelPill').addEventListener('pointerdown', function () { loadModels(); });
+  $('menuBtn').onclick = openSide;
+  $('sideClose').onclick = closeSide;
+  $('scrim').onclick = closeSide;
+  $('newBtn').onclick = newChat;
+  $('sideNew').onclick = newChat;
+  $('memBtn').onclick = function () { if (S.view !== 'memory') openMemory(); else closeSide(); };
+  $('sysBtn').onclick = function () { if (S.view !== 'system') openSystem(); else closeSide(); };
+  $('memText').addEventListener('input', updateMemBar);
+  $('memSave').onclick = saveMemory;
+  $('memReload').onclick = function () { if (leaveMemoryOk()) openMemory('core'); };
+  $('segCore').onclick = function () { if (S.memTab !== 'core') memTab('core'); };
+  $('segNotes').onclick = function () { if (S.memTab !== 'notes') memTab('notes'); else if (S.noteOpen) noteBack(); };
+  $('nbBack').onclick = function () { noteBack(); };
+  $('nbScroll').addEventListener('click', notesClick);
+  $('sheetCancel').onclick = closeSheet;
+  $('sheetDel').onclick = function () { var c = sheetChat; closeSheet(); if (c) deleteChat(c); };
+  $('sheetWrap').addEventListener('click', function (e) { if (e.target === this) closeSheet(); });
+  $('viewer').onclick = closeViewer;
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    if (sheetOpen()) { e.preventDefault(); closeSheet(); }
+    else if (!$('viewer').hidden) { e.preventDefault(); closeViewer(); }
+    else if (S.view === 'memory' && S.memTab === 'notes' && S.noteOpen) { e.preventDefault(); noteBack(); }
+  });
+  $('tipPhoto').onclick = pickPhoto;
+  $('tipSearch').onclick = function () { if (!S.search) $('searchBtn').click(); input.focus(); };
+  $('tipMemory').onclick = function () { input.value = 'remember that '; autoGrow(); updateComposer(); input.focus(); };
+  $('tipRecall').onclick = function () { input.value = 'What did we talk about '; autoGrow(); updateComposer(); input.focus(); };
+  $('scroller').addEventListener('scroll', function () {
+    var s = $('scroller'); S.stick = s.scrollHeight - s.scrollTop - s.clientHeight < 80;
+  }, { passive: true });
+  if (window.visualViewport) {
+    visualViewport.addEventListener('resize', fitViewport);
+    visualViewport.addEventListener('scroll', fitViewport);
+  }
+  window.addEventListener('resize', fitViewport);
+  // iOS can report stale visualViewport sizes right after rotating: measure again once it settles
+  window.addEventListener('orientationchange', function () { setTimeout(fitViewport, 350); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { loadModels(); loadChatList(); } });
+  window.addEventListener('beforeunload', function (e) {
+    if (S.view === 'memory' && !$('memText').disabled && $('memText').value !== S.memOrig) { e.preventDefault(); e.returnValue = ''; }
+  });
+  fitViewport();
+  updateComposer();
+  loadModels();
+  loadChatList();
+  var h = decodeURIComponent(location.hash.slice(1));
+  if (h) openChat(h);
+  else if (!coarse) input.focus();
+}
+init();
+})();
+</script>
+</body>
+</html>

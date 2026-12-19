@@ -1,0 +1,41 @@
+# Template: 05-services.sh replaces the @...@ values and installs this as
+# /etc/systemd/system/nano-chat.service. Edit the template, not the copy.
+#
+# The Nano Chat page on 0.0.0.0:@NANO_PORT@ (system Python 3, standard library only).
+[Unit]
+Description=Nano Chat web app
+After=network.target llama-server.service
+Wants=llama-server.service
+
+[Service]
+Type=simple
+User=@USER@
+Group=@GROUP@
+WorkingDirectory=@NANO_HOME@
+Environment=HOME=@HOME@
+Environment=LLAMA_URL=@LLAMA_URL@
+Environment=NANO_PORT=@NANO_PORT@
+Environment=NANO_HOME=@NANO_HOME@
+# The board profile (jetson/profile.sh): context size of llama-server, the model a
+# new chat starts with, and what one photo costs in tokens. Same values as the
+# app's built-in defaults on a Jetson Nano 2GB.
+Environment=NANO_CONTEXT_TOKENS=@CTX_SIZE@
+Environment=NANO_DEFAULT_MODEL=@DEFAULT_MODEL@
+Environment=NANO_IMAGE_TOKENS=@IMAGE_TOKENS@
+# Python 3.6 uses ASCII for files and output without a UTF-8 locale.
+Environment=LANG=C.UTF-8
+Environment=LC_ALL=C.UTF-8
+Environment=PYTHONIOENCODING=utf-8
+Environment=PYTHONUNBUFFERED=1
+# Commits in memory/.git work even if the user never ran "git config".
+Environment="GIT_AUTHOR_NAME=Nano Chat"
+Environment=GIT_AUTHOR_EMAIL=nano-chat@localhost
+Environment="GIT_COMMITTER_NAME=Nano Chat"
+Environment=GIT_COMMITTER_EMAIL=nano-chat@localhost
+ExecStart=/usr/bin/python3 @NANO_HOME@/nano_chat.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
