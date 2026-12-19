@@ -3,9 +3,10 @@
 """
 Fake llama-server in router mode, for testing Nano Chat without a Jetson.
 
-  GET  /v1/models             router-style list with status.value loaded/unloaded/loading and
-                              status.args (photo models: "--mmproj <file>", as the router
-                              starts a model folder that has a vision projector)
+  GET  /v1/models             router-style list (llama.cpp v1.2.0): status.value
+                              loaded/unloaded/loading, architecture.input_modalities
+                              ("image" for photo models) and, once a model was started,
+                              status.args (photo models: "--mmproj <file>")
   POST /v1/chat/completions   OpenAI-style SSE stream (chunked), slow on purpose
 
 Behaviour (env vars):
@@ -153,8 +154,12 @@ class Handler(BaseHTTPRequestHandler):
                 args = ["llama-server", "--ctx-size", "4096", "--model", "/models/%s/%s.gguf" % (m, m)]
                 if m not in TEXT_ONLY:
                     args += ["--mmproj", "/models/%s/mmproj-F16.gguf" % m]
+                # like llama.cpp v1.2.0: architecture.input_modalities for every model, from
+                # its mmproj file; the args only once the router started the model
+                inputs = ["text"] if m in TEXT_ONLY else ["text", "image"]
                 data.append({"id": m, "object": "model", "owned_by": "llamacpp", "created": 0,
-                             "status": {"value": st, "args": args}})
+                             "architecture": {"input_modalities": inputs, "output_modalities": ["text"]},
+                             "status": {"value": st, "args": args if st != "unloaded" else []}})
             return self.send_json({"object": "list", "data": data})
         if self.path.startswith("/health"):
             return self.send_json({"status": "ok"})

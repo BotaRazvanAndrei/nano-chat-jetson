@@ -52,8 +52,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 # Models. The list itself comes from llama-server (GET /v1/models). This table
 # adds a friendly name, a note and whether the model can see photos (the catalog
 # in jetson/board.sh). Whether a model can see photos also comes from the engine:
-# the router lists each model's arguments (--mmproj = it has a vision projector),
-# newer builds also list modalities/capabilities (engine_photos below). A model
+# the router lists each model's input modalities ("image" = it has a vision
+# projector) or its arguments (--mmproj), see engine_photos below. A model
 # that is not in the table gets a name made from its id; it can see photos only
 # if the engine says so.
 # ---------------------------------------------------------------------------
@@ -320,10 +320,15 @@ def generic_model_name(mid):
 
 def engine_photos(m):
     """Can this model (one entry of the engine's model list) see photos? True / False, or
-    None when the entry doesn't say. The router lists the arguments it starts a model
-    with (status.args): a vision projector is "--mmproj <file>". Newer llama-server
-    builds also give "modalities" ({"vision": true}) or "capabilities" (["multimodal"]).
-    Arguments without --mmproj are not taken as a "no": they may not list everything."""
+    None when the entry doesn't say. The router of llama.cpp v1.2.0 gives every model
+    "architecture": {"input_modalities": ["text", "image"]}, read from its mmproj file
+    even while the model is not loaded. Other builds give "modalities" ({"vision": true})
+    or "capabilities" (["multimodal"]), or only the arguments a loaded model was started
+    with (status.args, a vision projector is "--mmproj <file>"). Arguments without
+    --mmproj are not taken as a "no": they may not list everything."""
+    arch = m.get("architecture")
+    if isinstance(arch, dict) and isinstance(arch.get("input_modalities"), list):
+        return any(str(x).lower() in ("image", "vision") for x in arch["input_modalities"])
     mod = m.get("modalities")
     if isinstance(mod, dict) and "vision" in mod:
         return bool(mod.get("vision"))

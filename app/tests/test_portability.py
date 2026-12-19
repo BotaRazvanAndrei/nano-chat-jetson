@@ -123,6 +123,10 @@ class Models(unittest.TestCase):
     def test_engine_photos(self):
         e = nc.engine_photos
         self.assertIsNone(e({"id": "a"}))
+        # llama.cpp v1.2.0 router: from the mmproj file, also for unloaded models
+        self.assertTrue(e({"id": "a", "architecture": {"input_modalities": ["text", "image"]},
+                           "status": {"value": "unloaded", "args": []}}))
+        self.assertFalse(e({"id": "a", "architecture": {"input_modalities": ["text"]}}))
         self.assertIsNone(e({"id": "a", "status": {"value": "unloaded", "args": ["llama-server", "-c", "4096"]}}))
         self.assertTrue(e({"id": "a", "status": {"value": "loaded", "args": ["--mmproj", "/m/mmproj-F16.gguf"]}}))
         self.assertTrue(e({"id": "a", "status": {"args": ["--mmproj=/m/x.gguf"]}}))

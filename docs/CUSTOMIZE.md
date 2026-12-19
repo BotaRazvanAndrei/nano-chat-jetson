@@ -93,8 +93,8 @@ MODELS = OrderedDict([
 
 A model that is not in this table shows up by its file name (without `.gguf` and the
 quantization, so `Foo-7B-Q4_K_M` becomes `Foo-7B`). Whether it can see photos comes from
-the engine: the engine starts a model folder that has an `mmproj` file (see
-[MODELS.md](MODELS.md)) with `--mmproj`, and the page then lets you send it photos.
+the engine: for a model folder with an `mmproj` file (see [MODELS.md](MODELS.md)) it
+lists `image` among the model's inputs, and the page then lets you send it photos.
 Add a line to the table only for a nicer name or note. After editing, deploy with `--restart`.
 
 The model a new chat starts with, the context size and the cost of one photo come from the
