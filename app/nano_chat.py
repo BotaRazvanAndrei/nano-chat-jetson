@@ -1570,7 +1570,7 @@ def research_state(old, e):
     return st
 
 
-def compose_user(text, image, results, engine, notes, recalled=None, evidence=None):
+def compose_user(text, image, results, engine, notes, recalled=None, evidence=None, after_plan=False):
     """The last user message. Everything that changes per message (time, facts remembered
     in this chat, notes recalled from earlier chats, web evidence or search results) lives
     here, AFTER the fixed system prompt. Later turns re-send it byte for byte (st["sent"])."""
@@ -1590,6 +1590,8 @@ def compose_user(text, image, results, engine, notes, recalled=None, evidence=No
                      "If they do not answer the question, say so.")
         parts.append("\n".join(lines))
     q = text or ("What is in this photo?" if image else "")
+    if after_plan:
+        q += "\n\n" + research.ANSWER_AFTER_PLAN
     return "\n".join(parts) + "\n\n" + q
 
 
@@ -2012,7 +2014,7 @@ def web_research(ev, gen, st, turns, text, photo, model, info, want_search, link
             # room reserved for the evidence and the plan reply, so the history start (which
             # turns are dropped) is the same for both requests
             reserve = compose_user(text, None, [], None, st["notes"], rec_block,
-                                   "x" * int(budget * CHARS_PER_TOKEN))
+                                   "x" * int(budget * CHARS_PER_TOKEN), after_plan=True)
             built, _, err = build_messages(st, turns, reserve, photo, info["photos"], model,
                                            (plan_body, "x" * (research.PLAN_MAX_TOKENS * 5)))
             msgs = built[:-2] if built else None
@@ -2180,8 +2182,18 @@ def _run_chat(ev, gen, text, image, model, want_search, chat_id, want_recall=Fal
         return
 
     # 5. Prompt within the 4096-token budget
-    final_text = compose_user(text, image, results, engine, st["notes"], rec_block, evidence)
-    messages, max_tokens, err = build_messages(st, turns, final_text, image, info["photos"], model, pre)
+    answer_image = image
+    if pre and not model.startswith("qwen3.5"):
+        # LFM2.5-VL 450M repeats its JSON plan when the answer request extends the plan
+        # request, even with ANSWER_AFTER_PLAN and ANSWER_GRAMMAR (it writes "[{...}]" or
+        # "Here is the search: {...}"). So it answers in a fresh request without the plan,
+        # text only: the evidence already says what the plan saw in the photo. Costs one
+        # re-read of the prompt (~17 tokens/s on the Nano), not a second look at the photo.
+        pre = None
+        answer_image = None
+    final_text = compose_user(text, image, results, engine, st["notes"], rec_block, evidence,
+                              after_plan=bool(pre))
+    messages, max_tokens, err = build_messages(st, turns, final_text, answer_image, info["photos"], model, pre)
     if err:
         if gen.photo:
             drop_photo(gen.photo)
@@ -2195,7 +2207,7 @@ def _run_chat(ev, gen, text, image, model, want_search, chat_id, want_recall=Fal
     # 6. Tell the page what it is waiting for
     status = model_status(model)
     loading = status is not None and status != "loaded"
-    look = image if not pre else None     # after a plan call the photo is already read
+    look = answer_image if not pre else None     # after a plan call the photo is already read
     if loading:
         ev.send({"type": "status", "phase": "load",
                  "text": "Loading %s into memory\u2026 the first answer after switching takes 20\u201340 s." % info["name"]})
@@ -2214,6 +2226,8 @@ def _run_chat(ev, gen, text, image, model, want_search, chat_id, want_recall=Fal
 
     payload = {"model": model, "messages": messages, "stream": True, "max_tokens": max_tokens,
                "cache_prompt": True, "chat_template_kwargs": {"enable_thinking": False}}
+    if pre:
+        payload["grammar"] = research.ANSWER_GRAMMAR   # no repeat of the JSON plan as the answer
     res = stream_completion(ev, gen, payload, model, loading, look)
 
     # 7. Save the turn

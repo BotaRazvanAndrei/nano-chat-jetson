@@ -163,5 +163,22 @@ def tearDownModule():
     shutil.rmtree(_TMP, ignore_errors=True)
 
 
+class AnswerAfterPlan(unittest.TestCase):
+    """After a plan call LFM2.5-VL 450M repeated its JSON plan as the answer (real board,
+    2026-12-19). The answer message then says the search is done, and the request carries
+    a grammar that forbids starting with "{"."""
+
+    def test_instruction_only_after_a_plan(self):
+        with_plan = nc.compose_user("price of this board", None, [], None, [], None, "[1] x", after_plan=True)
+        without = nc.compose_user("price of this board", None, [], None, [], None, "[1] x")
+        self.assertTrue(with_plan.endswith(nc.research.ANSWER_AFTER_PLAN))
+        self.assertNotIn(nc.research.ANSWER_AFTER_PLAN, without)
+
+    def test_grammar_forbids_json_start(self):
+        g = nc.research.ANSWER_GRAMMAR
+        self.assertIn("root ::=", g)
+        self.assertIn("[^{}", g)
+
+
 if __name__ == "__main__":
     unittest.main()

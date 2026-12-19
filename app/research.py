@@ -430,7 +430,22 @@ def plan_reply_message(raw, model):
     return {"role": "assistant", "content": raw}
 
 
-ANSWER_AFTER_PLAN = "Now answer my request above using these sources."
+# Added after the question when a plan call ran: the model has just written a JSON plan and
+# then sees the same request again, so small models (LFM2.5-VL 450M) repeated the plan
+# instead of answering. Saying the search is over and naming the format fixes that.
+ANSWER_AFTER_PLAN = ("(The search is done. Now answer my request in plain sentences, using the sources above. Do not write JSON.)")
+
+
+# GBNF for the answer after a plan call: it may not start with "{", "[", a quote or a code fence. The
+# instruction above was not enough for LFM2.5-VL 450M: having just written the JSON plan,
+# it wrote it again as the "answer" (seen on the Nano 2GB). Leading whitespace is allowed
+# because many tokens start with a space; everything after the first character is free.
+ANSWER_GRAMMAR = (
+    "root ::= ws first rest\n"
+    "ws ::= [ \\t\\n]*\n"
+    "first ::= [^{}\\x5b\\x5d`\"\\x00-\\x20]\n"
+    "rest ::= [^\\x00]*\n"
+)
 
 
 def answer_messages(plan_msgs, raw, model, final_text):
@@ -894,6 +909,7 @@ class _BingParser(HTMLParser):
         HTMLParser.__init__(self, convert_charrefs=True)
         self.results = []
         self.li = 0            # depth inside the current b_algo <li>
+        self.h2 = False        # inside the result's <h2> (the real title link)
         self.field = None
         self.buf = []
 
@@ -909,9 +925,18 @@ class _BingParser(HTMLParser):
         if not self.li or self.field:
             return
         r = self.results[-1]
-        if tag == "a" and not r["url"] and a.get("href"):
-            r["url"] = _bing_url(a.get("href"))
-            self.field, self.buf = "title", []
+        if tag == "h2":
+            self.h2 = True
+        elif tag == "a" and a.get("href"):
+            # Bing puts a site link first (favicon, site name, cite URL: "site.comhttps://...");
+            # the title is the link inside <h2>
+            if self.h2 and not r["title"]:
+                url = _bing_url(a.get("href"))
+                if url:
+                    r["url"] = url
+                self.field, self.buf = "title", []
+            elif not r["url"]:
+                r["url"] = _bing_url(a.get("href"))
         elif tag == "p" and not r["snippet"]:
             self.field, self.buf = "snippet", []
 
@@ -919,8 +944,12 @@ class _BingParser(HTMLParser):
         if self.field and ((self.field == "title" and tag == "a") or (self.field == "snippet" and tag == "p")):
             self.results[-1][self.field] = squash("".join(self.buf))
             self.field = None
+        if tag == "h2":
+            self.h2 = False
         if tag == "li" and self.li:
             self.li -= 1
+            if not self.li:
+                self.h2 = False
 
     def handle_data(self, data):
         if self.field:
@@ -989,6 +1018,23 @@ def _ddg_ok():
         _DDG_BLOCKED[0] = 0.0
 
 
+def on_topic(results, q):
+    """Drop results that mention none of the query's words (title, snippet or URL). Bing
+    answers automated requests it distrusts with unrelated results (a query for a Jetson
+    board got Kyoto travel pages and YouTube's home page); answering from those is worse
+    than answering without the web. A query of only common words keeps everything."""
+    terms = set(t for t in tokens(q) if t not in FILLER and t not in INTENT_WORDS and len(t) > 1)
+    if not terms:
+        return list(results)
+    keep = []
+    for r in results:
+        hay = fold(" ".join((r.get("title") or "", r.get("snippet") or "", r.get("url") or "")))
+        words = set(_TOKEN_RE.findall(hay))
+        if terms & words or any(t in hay for t in terms if len(t) >= 4):
+            keep.append(r)
+    return keep
+
+
 def search_all(queries, region_for=None, deadline=None, stop=None):
     """Runs the queries (DuckDuckGo first, Bing as the fallback, Wikipedia last), in
     parallel threads started DDG_STAGGER s apart. Returns (per_query, engine, errors, offline):
@@ -1028,6 +1074,11 @@ def search_all(queries, region_for=None, deadline=None, stop=None):
                 continue
             if name == "DuckDuckGo":
                 _ddg_ok()
+            got_n = len(res or [])
+            res = on_topic(res or [], q)
+            if got_n and not res:
+                errs.append("%s: %d results, none about the query" % (name, got_n))
+                continue
             if res:
                 with lock:
                     used[name] = used.get(name, 0) + 1

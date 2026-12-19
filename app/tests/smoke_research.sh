@@ -113,6 +113,7 @@ check "plan call: not streamed, photo in its last message, ~160 max tokens" mock
 check "answer request EXTENDS the plan request (byte-identical prefix)" mocklog 'prefix_ok(P[-1], S[-1])'
 check "...then the plan reply, then the evidence message (no photo there)" mocklog 'S[-1]["messages"][-2]["role"]=="assistant" and "Atomic Redster G9 price" in S[-1]["messages"][-2]["content"] and not has_img(S[-1]["messages"][-1]) and "Web search results" in txt(S[-1]["messages"][-1]) and "[1]" in txt(S[-1]["messages"][-1])'
 check "mock cache: answer reused the whole plan (full prefix)" mocklog 'K[-1]["full"]'
+check "answer request: 'search is done' line and a grammar against repeating the plan" mocklog '"root ::=" in ((S[-1].get("extra") or {}).get("grammar") or "") and "The search is done" in txt(S[-1]["messages"][-1])'
 check "evidence within the 0.8B budget (450 tokens)" mocklog 'len(txt(S[-1]["messages"][-1])) < 450*3.2 + 400'
 check "server log: research line" grep -q "research: mode=pages" "$WORK/nano.err"
 
@@ -170,11 +171,11 @@ check "within 5 s of Stop" test $((T1 - T0)) -le 5
 HCID=$(cid_of "$H")
 check "the discarded turn left no photo behind" test -z "$(ls "$NANO_HOME/photos/${HCID##*/}" 2>/dev/null)"
 
-section "plan reply is junk: code queries, answer still extends the plan"
+section "plan reply is junk: code queries; LFM answers in a fresh request (it repeats plans)"
 stop_all; MOCK_PLAN_REPLY="I can't do JSON" start_all
 I="$WORK/i"; chat "$I" "{\"text\":\"where can I buy these Atomic Redster G9 skis?\",\"model\":\"lfm2.5-vl-450m\",\"image\":\"$IMG\",\"search\":true}"
 check "planned by code after a bad plan reply" ev "$I" '[e for e in T("research") if e["stage"]=="planned"][0]["source"] == "code" and src'
-check "answer still extends the plan exchange" mocklog 'prefix_ok(P[-1], S[-1]) and K[-1]["full"]'
+check "LFM answer: fresh text-only request, no plan exchange, no grammar" mocklog 'not prefix_ok(P[-1], S[-1]) and not any(has_img(m) for m in S[-1]["messages"]) and not any(m["role"] == "assistant" and "queries" in txt(m) for m in S[-1]["messages"]) and "Web search results" in txt(S[-1]["messages"][-1]) and not (S[-1].get("extra") or {}).get("grammar")'
 
 section "no internet: research falls back cleanly"
 stop_all

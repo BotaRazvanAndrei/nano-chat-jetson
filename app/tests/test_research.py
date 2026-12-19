@@ -853,5 +853,37 @@ class TestPy36(unittest.TestCase):
         self.assertIn(b"0 problem(s)", out)
 
 
+class BingAndRelevanceTest(unittest.TestCase):
+    """Seen on the real board (2026-12-19): Bing's site link came first ("site.comhttps://...")
+    and was taken as the title; and Bing answered a distrusted client with unrelated results."""
+
+    def test_title_comes_from_h2_not_the_site_link(self):
+        page = (u'<ol id="b_results"><li class="b_algo"><div class="b_tpcn"><a class="tilk" '
+                u'href="https://shop.example/jetson"><div class="tptt">shop.example</div>'
+                u'<cite>https://shop.example \u203a jetson</cite></a></div>'
+                u'<h2><a href="https://shop.example/jetson">Jetson Nano 2GB Developer Kit</a></h2>'
+                u'<div class="b_caption"><p>In stock, 59 USD.</p></div></li></ol>')
+        p = research._BingParser()
+        p.feed(page)
+        p.close()
+        self.assertEqual(len(p.results), 1)
+        r = p.results[0]
+        self.assertEqual(r["title"], "Jetson Nano 2GB Developer Kit")
+        self.assertEqual(r["url"], "https://shop.example/jetson")
+        self.assertEqual(r["snippet"], "In stock, 59 USD.")
+
+    def test_on_topic_drops_unrelated_results(self):
+        junk = [{"title": "Kyoto travel guide", "snippet": "Temples and gardens.", "url": "https://kyoto.travel/en/"},
+                {"title": "YouTube", "snippet": "", "url": "https://www.youtube.com/"}]
+        good = {"title": "Jetson Nano 2GB price", "snippet": "", "url": "https://shop.example/p/1"}
+        self.assertEqual(research.on_topic(junk, "jetson nano 2gb price"), [])
+        self.assertEqual(research.on_topic(junk + [good], "jetson nano 2gb price"), [good])
+        # a match in the URL counts; so does a longer word inside a compound
+        url_only = {"title": "Product page", "snippet": "", "url": "https://shop.example/atomic-redster-g9"}
+        self.assertEqual(research.on_topic([url_only], "Atomic Redster G9 price"), [url_only])
+        # only common words: nothing to judge by, keep everything
+        self.assertEqual(len(research.on_topic(junk, "price for me please")), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
