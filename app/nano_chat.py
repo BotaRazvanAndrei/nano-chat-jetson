@@ -16,6 +16,8 @@ Environment:
   NANO_IMAGE_TOKENS    tokens one photo costs           default 420 (--image-max-tokens 384 + 36)
   NANO_BOARD_NAME      board name shown on the page     default from /proc/device-tree/model,
                                                         else "Jetson Nano 2GB"
+  NANO_WARM            1: read the memory part of the   default 1 (0 turns it off)
+                       prompt in advance when idle (warm start, see "Warm start" below)
 The systemd unit (jetson/systemd/nano-chat.service.in) sets the first three from the
 board profile (jetson/profile.sh); the defaults are the Jetson Nano 2GB values.
 
@@ -1575,6 +1577,7 @@ class Generation(object):
         self.model = None
         self.phase = ""           # last status phase: queue | search | load | photo | think
         self.first = None         # when the first piece of the answer arrived (tokens/s)
+        self.system = None        # system message sent to the model (warm start), None if not asked
 
     def abort(self):
         self.stop.set()
@@ -2135,6 +2138,269 @@ def web_research(ev, gen, st, turns, text, photo, model, info, want_search, link
     return (res["evidence"] or None), pre
 
 
+# ---------------------------------------------------------------------------
+# Warm start: the memory part of the prompt read in advance
+# ---------------------------------------------------------------------------
+# Every chat starts with the same system message (identity, core.md, instructions):
+# ~430 tokens, ~2 min of reading on the 2B at ~3.5 tokens/s. llama.cpp keeps a checkpoint
+# where the first user message starts, so a new chat with the same system message only
+# reads its own message (~15 tokens, ~5 s). That state is lost when something else used
+# the model (the nightly compaction, a test or a benchmark) or when core.md changed.
+# This thread notices it and, while the app is idle and the CPU is free, sends
+# [system message, "Hi"] with max_tokens 1, so the next new chat starts in seconds.
+# It never runs during an answer, and a message that arrives meanwhile cancels it
+# (llama.cpp keeps what it read so far, and the new chat reuses it).
+WARM_ON = env_int("NANO_WARM", 1, 0) == 1   # NANO_WARM=0 turns it off
+WARM_EVERY = 15          # s between checks
+WARM_IDLE = 20           # s without a message before re-reading after another program
+WARM_CHAT_IDLE = 600     # s idle before re-reading when the slot may still hold the open
+                         # chat (core.md changed, or the app just started): warming throws
+                         # that chat's state away, so its next message would re-read it all
+WARM_MAX_LOAD = 1.5      # 1-min load average above this: something else is using the CPU
+WARM_LOAD_MB = 1300      # MemAvailable needed to load a model that is not in memory
+WARM_TIMEOUT = 900
+WARM_MODEL_FILE = os.path.join(HOME, ".warm-model")   # model of the last chat (survives restarts)
+WARM = {"model": None, "task": None, "sys": None, "last": 0.0, "conn": None, "cancel": False,
+        "slots": True, "retry": 0.0}
+WARM_LOCK = threading.Lock()
+
+
+def _sys_hash(system):
+    return hashlib.sha1(system.encode("utf-8")).hexdigest()[:16]
+
+
+def slot_task(model):
+    """(id of the last task in the model's slot, is it busy) from llama-server, or None.
+    Call it only for a loaded model: in router mode a request may load the model."""
+    try:
+        data = llama_get_json("/slots?model=" + urllib.parse.quote(model, safe=""), 4)
+    except IOError as e:
+        if "HTTP 404" in str(e) or "HTTP 501" in str(e):
+            WARM["slots"] = False    # --no-slots, or an engine without /slots: no warm-up
+            log("warm-up: off (llama-server does not report its slots: %s)", e)
+        return None
+    except Exception:
+        return None
+    s = data[0] if isinstance(data, list) and data else data
+    if not isinstance(s, dict) or "is_processing" not in s:
+        return None
+    # a model loaded a moment ago has run no task yet: no "id_task" (-1 here)
+    return s.get("id_task", -1), bool(s.get("is_processing"))
+
+
+def _mem_available_mb():
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) // 1024
+    except (IOError, OSError, ValueError):
+        pass
+    return 0
+
+
+def _compaction_running():
+    """compact.py writes "pid N started ..." into memory/.compact.lock while it holds it.
+    Read the pid instead of touching the lock (a test lock could make the night run skip)."""
+    try:
+        with open(os.path.join(MEM_DIR, ".compact.lock")) as f:
+            m = re.match(r"pid (\d+)", f.read())
+        if not m:
+            return False
+        with open("/proc/%s/cmdline" % m.group(1), "rb") as f:
+            return b"compact" in f.read()
+    except (IOError, OSError):
+        return False
+
+
+def _last_chat_model():
+    """The model of the user's last chat: .warm-model (next to this file), else the "model:" line of
+    the newest transcript in chats/ or archive/ (the file names sort by date)."""
+    try:
+        with open(WARM_MODEL_FILE) as f:
+            m = f.read().strip()
+        if m:
+            return m
+    except (IOError, OSError):
+        pass
+    for d in (CHATS_DIR, ARCHIVE_DIR):
+        try:
+            names = sorted((n for n in os.listdir(d) if n.endswith(".md")), reverse=True)
+        except OSError:
+            continue
+        for n in names[:5]:
+            try:
+                with open(os.path.join(d, n), encoding="utf-8") as f:
+                    for _ in range(6):
+                        mm = re.match(r"^model:\s*(\S+)", f.readline())
+                        if mm:
+                            return mm.group(1)
+            except (IOError, OSError, UnicodeDecodeError):
+                continue
+    return None
+
+
+def warm_note(model, system):
+    """After a message: the model's slot now holds this chat (and the checkpoint after its
+    system message), whatever state it was in before."""
+    WARM["last"] = time.time()
+    if not WARM_ON or not model:
+        return
+    if model != WARM["model"]:
+        WARM["model"] = model
+        try:
+            with open(WARM_MODEL_FILE + ".tmp", "w") as f:
+                f.write(model + "\n")
+            os.replace(WARM_MODEL_FILE + ".tmp", WARM_MODEL_FILE)
+        except (IOError, OSError):
+            pass
+    if system is None or model_status(model) != "loaded":
+        return      # the model was not asked, or is not in memory (a GET could load it)
+    st = slot_task(model)
+    if st:
+        WARM["task"], WARM["sys"] = st[0], _sys_hash(system)
+
+
+def warm_cancel():
+    """A message arrived: stop a warm-up at once (its socket is closed)."""
+    with WARM_LOCK:
+        conn = WARM["conn"]
+        if conn is None:
+            return
+        WARM["cancel"] = True
+    sock = getattr(conn, "sock", None)
+    if sock is not None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
+def warm_check():
+    """One check: returns why a warm-up ran, or None."""
+    if not WARM_ON or not WARM["slots"] or time.time() < WARM["retry"]:
+        return None
+    if GEN_LOCK.locked() or CURRENT[0] is not None:
+        return None
+    idle = time.time() - WARM["last"]
+    if idle < WARM_IDLE or _compaction_running():
+        return None
+    try:
+        if os.getloadavg()[0] > WARM_MAX_LOAD:
+            return None
+    except OSError:
+        pass
+    listed, err = fetch_models()
+    if not listed:
+        return None
+    status = dict(listed)
+    model = WARM["model"]
+    if not model:
+        # After a restart: the model the user chatted with last (file, else the newest
+        # transcript); only as a last resort the model that happens to be in memory,
+        # and that one is not remembered (it may have been loaded by another program).
+        model = WARM["model"] = _last_chat_model()
+        if not model:
+            loaded = [m for m, s in listed if s == "loaded"]
+            model = loaded[0] if len(loaded) == 1 else None
+    if not model or model not in status:
+        return None
+    system = system_prompt(core_for_prompt(), model)
+    h = _sys_hash(system)
+    if status[model] == "loaded":
+        st = slot_task(model)
+        if st is None or st[1]:
+            return None
+        if WARM["task"] is None:
+            # The app just started. Its earlier chats lost their exact sent bytes with the
+            # restart, so they re-read from the first user message anyway: nothing to lose.
+            # If the slot already holds this system message, this costs ~5 s.
+            reason = "after a restart"
+        elif st[0] == WARM["task"]:
+            if h == WARM["sys"] or idle < WARM_CHAT_IDLE:
+                return None
+            reason = "the memory changed"
+        else:
+            reason = "the model was used by another program"
+    elif status[model] in ("unloaded", "sleeping") and not any(
+            s in ("loaded", "loading") for m, s in listed if m != model):
+        if _mem_available_mb() < WARM_LOAD_MB:
+            return None
+        reason = "the model was not in memory"
+    else:
+        return None     # another model is in memory (or loading): leave it
+    warm_run(model, system, h, reason)
+    return reason
+
+
+def warm_run(model, system, h, reason):
+    payload = {"model": model, "stream": True, "max_tokens": 1, "cache_prompt": True,
+               "chat_template_kwargs": {"enable_thinking": False},
+               "messages": [{"role": "system", "content": system}, {"role": "user", "content": "Hi"}]}
+    conn = llama_conn(5)
+    with WARM_LOCK:
+        if GEN_LOCK.locked():
+            return
+        WARM["conn"], WARM["cancel"] = conn, False
+    t0 = time.time()
+    timings, ok = {}, False
+    try:
+        conn.connect()
+        conn.sock.settimeout(WARM_TIMEOUT)
+        if WARM["cancel"]:
+            raise IOError("cancelled")
+        conn.request("POST", LLAMA_PREFIX + "/v1/chat/completions",
+                     body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                     headers={"Content-Type": "application/json"})
+        resp = conn.getresponse()
+        if resp.status != 200:
+            raise IOError(llama_error_text(resp.status, resp.read(), model))
+        for raw in resp:
+            line = raw.strip()
+            if not line.startswith(b"data:"):
+                continue
+            data = line[5:].strip()
+            if data == b"[DONE]":
+                break
+            try:
+                obj = json.loads(data.decode("utf-8"))
+            except ValueError:
+                continue
+            if isinstance(obj, dict) and obj.get("timings"):
+                timings = obj["timings"]
+        ok = True
+    except Exception as e:
+        if WARM["cancel"]:
+            log("warm-up: stopped after %.0f s, a message came in (it reuses what was read)",
+                time.time() - t0)
+        else:
+            WARM["retry"] = time.time() + 300
+            log("warm-up failed (next try in 5 min): %s", describe_exc(e))
+    finally:
+        with WARM_LOCK:
+            WARM["conn"] = None
+        try:
+            conn.close()
+        except Exception:
+            pass
+    if ok:
+        st = slot_task(model)
+        WARM["task"], WARM["sys"] = (st[0] if st else None), h
+        log("warm-up (%s): %s read %s new tokens in %.1f s (%s were already read); "
+            "a new chat now starts without re-reading the memory", reason, model,
+            timings.get("prompt_n", "?"), time.time() - t0, timings.get("cache_n", "?"))
+
+
+def warm_loop():
+    time.sleep(WARM_EVERY)
+    while True:
+        try:
+            warm_check()
+        except Exception as e:
+            log("warm-up: %s", describe_exc(e))
+        time.sleep(WARM_EVERY)
+
+
 def run_chat(ev, text, image, model, want_search, chat_id, want_recall=False):
     gen = Generation()
     gen.model = model
@@ -2156,6 +2422,8 @@ def run_chat(ev, text, image, model, want_search, chat_id, want_recall=False):
                 # A page that went away (phone locked, user opened another chat) does not
                 # cancel its waiting message: it is answered and saved like any other.
                 ev.send({"type": "ping"})
+        warm_cancel()
+        WARM["last"] = time.time()
         try:
             with CUR_LOCK:
                 CURRENT[0] = gen
@@ -2164,6 +2432,10 @@ def run_chat(ev, text, image, model, want_search, chat_id, want_recall=False):
                 return
             _run_chat(ev, gen, text, image, model, want_search, chat_id, want_recall)
         finally:
+            try:
+                warm_note(model, gen.system)
+            except Exception as e:
+                log("warm-up note: %s", describe_exc(e))
             with CUR_LOCK:
                 if CURRENT[0] is gen:
                     CURRENT[0] = None
@@ -2178,6 +2450,7 @@ def _run_chat(ev, gen, text, image, model, want_search, chat_id, want_recall=Fal
     # 1. Which transcript, which history
     cid, path, created, file_turns, carried = open_transcript(chat_id, model)
     st = get_state(cid)
+    gen.system = system_prompt(st["core"], model)
     if carried and not st["extra"]:
         st["extra"] = carried
     turns = st["extra"] + file_turns
@@ -2680,6 +2953,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             cmd = None if image else parse_memory_command(text)
             if cmd:
+                WARM["last"] = time.time()
                 return run_memory_command(ev, cmd, text, model, chat_id)
             run_chat(ev, text, image, model, want_search, chat_id, want_recall)
         except Exception as e:
@@ -2709,6 +2983,8 @@ def main():
     git_setup()
     # recall index: synced in the background (the first build reads every transcript)
     threading.Thread(target=recall_sync, name="recall-sync", daemon=True).start()
+    if WARM_ON:
+        threading.Thread(target=warm_loop, name="warm-start", daemon=True).start()
     if not os.path.isfile(INDEX_HTML):
         log("warning: %s is missing", INDEX_HTML)
     signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))

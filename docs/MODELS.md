@@ -72,9 +72,14 @@ llama.cpp 1.2.0, CPU only, 4 threads, MAXN power mode, measured on 2026-12-18.
 | `qwen3.5-0.8b` | 3.9 tokens/s (~3 words/s) | ~8.5 to 9 tokens/s | ~30 s in total |
 | `qwen3.5-2b-text` | 1.8 tokens/s (~1.3 words/s) | ~3.4 tokens/s | no photos |
 
-- Reading the prompt is the slow part on the Nano: memory plus search results at the start
-  of a new chat cost close to a minute with Qwen 0.8B. Follow-ups in the same chat reuse the
-  prompt cache and start in a few seconds.
+- Reading the prompt is the slow part on the Nano: the memory part of the prompt (identity,
+  `core.md`, instructions: ~400 tokens) alone takes ~45 s on Qwen 0.8B and ~2 min on Qwen 2B.
+  Nano Chat reads it **in advance**: llama.cpp keeps a checkpoint where the first user message
+  starts, so a new chat with the same memory only reads its own message, and when something
+  else used the model (the nightly compaction, a test) or `core.md` changed, the app re-reads
+  the memory in the background while nobody is chatting ("warm start", `NANO_WARM`).
+  Measured on the 2B: "Hello" in a new chat read 13 new tokens in 4 s (394 reused) and took
+  13 s in total, against ~2 min without it. Follow-ups in the same chat also start in seconds.
 - With web search, the first word of a new chat comes after about 60 s with Qwen 0.8B (model
   load plus reading ~500 tokens).
 - No numbers for other boards yet. If you run it on one, please share yours (see

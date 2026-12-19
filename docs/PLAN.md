@@ -79,7 +79,7 @@ Related files:
 **Done when:** chatting, photos and web search work from the phone.
 
 ## Phase 6: Memory between chats
-- [ ] See `MEMORY.md`: memory files on the SD card, read at the start of each chat, auto compacted
+- [x] See `MEMORY.md`: memory files on the SD card, read at the start of each chat, auto compacted (core memory, nightly compaction, recall of earlier chats, warm start)
 
 **Done when:** a new chat knows things from older chats.
 
@@ -93,7 +93,8 @@ Related files:
 ---
 
 ## Notes and decisions log
-- 2026-12-19: deployed (after the owner approved the preview on a Mac) the page fixes (background answers, list spinner, long-press delete, stored photos, reattach timer, Qwen3.5 prompt-cache fix) and the 'How it works' system monitor (`sysmon.py`, ~5 ms per 2 s poll, only while open). Then the nightly part too: new `compact.py` + `recall.py` (per-chat notes, index.md, recall.sqlite) deployed after 94 tests x3 on Python 3.6.15 and 124 tests on the board itself (Python 3.6.9, SQLite 3.22). Previous compact.py: `~/nano-chat-backups/compact-before-recall.py`. Recall in the chat UI (phase B) still pending. Backup of the previous app on the board: `~/nano-chat-backups/app-20261219-0102.tgz`. Remote access: Tailscale (see the README).
+- 2026-12-19 (afternoon): "Hello" in a new chat on Qwen 2B took ~2 min: the memory part of the prompt (~400 tokens) is read at ~3.6 tokens/s, and the model's cached state had been replaced by memory-compaction test runs. llama.cpp already reuses that part between chats (checkpoint at the first user message), so the app now re-reads it in the background when the state is gone ("warm start", see MEMORY.md). Measured: a new chat's "Hello" reads 13 new tokens in 4 s, 13 s in total. Swap: the 8 GB swap file on the SD card stays as a safety net; it cannot speed anything up (the CPU's reading speed is the limit, and a model in swap would be far slower).
+- 2026-12-19: deployed (after the owner approved the preview on a Mac) the page fixes (background answers, list spinner, long-press delete, stored photos, reattach timer, Qwen3.5 prompt-cache fix) and the 'How it works' system monitor (`sysmon.py`, ~5 ms per 2 s poll, only while open). Then the nightly part too: new `compact.py` + `recall.py` (per-chat notes, index.md, recall.sqlite) deployed after 94 tests x3 on Python 3.6.15 and 124 tests on the board itself (Python 3.6.9, SQLite 3.22). Previous compact.py: `~/nano-chat-backups/compact-before-recall.py`. Recall in the chat UI (phase B) followed the same day (Recall button next to Search, "Searched N earlier chats" cards, Chat notes in the Memory tab). Backup of the previous app on the board: `~/nano-chat-backups/app-20261219-0102.tgz`. Remote access: Tailscale (see the README).
 - 2026-12-18: Phases 0-2 done. Card flashed from the Mac with `scripts/flash-sd.sh` (JetPack 4.6.1 image, 13.8 GB). First-boot wizard driven over the micro-USB serial console: user `<user>`, hostname `nano`, local time zone, APP partition max (118 GB), 4 GB swap from the wizard, MAXN.
 - Wi-Fi: Realtek RTL8821CU dongle works with the built-in `rtl8821cu` driver (the interface had to be brought up once before scanning). Joined the home Wi-Fi. Reach it from the Mac with `ssh nano` (an SSH key and a `Host nano` entry in `~/.ssh/config`); `ssh nano-usb` goes over the USB cable (192.168.55.1, the board's fixed USB address).
 - Fixed on first boot: the clock was ~5 years behind (set from the Mac, NTP keeps it now) and the wizard set numbers/dates to a non-English locale (decimal commas: `1,9G`), which breaks script parsing; `/etc/default/locale` is now plain `en_US.UTF-8` (backup `.before-nano-chat`).
