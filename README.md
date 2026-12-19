@@ -139,7 +139,8 @@ flowchart LR
 - **`app/recall.py`** keeps a full-text index of all chats and notes, and finds the right
   earlier chats when you ask about one. Plain code, no model involved.
 - **`app/compact.py`** runs each night: one model call per new chat, every result checked
-  against the transcript (no invented names or numbers), then one git commit.
+  against the transcript (no invented names or numbers; facts only from what the
+  user said about themselves), then one git commit.
 - **`app/sysmon.py`** feeds the "How it works" screen from `/proc` and `/sys`, only while
   the screen is open.
 - **`app/static/index.html`** is the whole page: HTML, CSS and JavaScript in one file.

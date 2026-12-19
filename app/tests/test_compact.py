@@ -292,6 +292,50 @@ class TestGoodRuns(Base):
         self.assertNotIn("Mihai", self.core_bytes().decode("utf-8"))
         self.assertNotIn("Berlin", self.core_bytes().decode("utf-8"))
 
+    def test_facts_guessed_from_questions_searches_and_photos_are_dropped(self):
+        # The real 2B model did this: a weather question became "lives in
+        # <that city>", a product search became "is interested in <product>".
+        def behaviour(kind, user, index, mock):
+            if kind == "extract":
+                return {"content": "- Lives in Graz, Austria\n"
+                                   "- Is interested in finding running shoes under 120 euros\n"
+                                   "- Owns a blue backpack\n- Owns a red backpack"}
+            return fake.good(kind, user, index, mock)
+        self.write_core()
+        self.write_chat("{}_2105.md".format(day(-1)),
+                        "## User\nwhat's the weather right now in graz?\n\n"
+                        "## Assistant\nIt is 3 degrees in Graz, Austria.\n\n"
+                        "## User\n[photo] Can you search sites for these running shoes under 120eur. "
+                        "also paste the links. there is a red backpack next to them\n\n"
+                        "## Assistant\nHere are some running shoes shops. The backpack looks "
+                        "blue.\n")
+        with fake.MockLlama(behaviour) as server:
+            self.assertEqual(self.run_compact(server), 0, self.output)
+            self.assertEqual(server.of_kind("merge"), [])   # nothing new to merge
+        text = self.core_bytes().decode("utf-8")
+        for word in ("Graz", "running", "backpack"):
+            self.assertNotIn(word, text)
+
+    def test_what_the_user_says_about_themselves_is_kept(self):
+        said = compact.SelfStatements(
+            "User: I live in Porto and I work as a nurse. Can you tell me the weather?\n\n"
+            "Assistant: Sunny in Porto, good for gardening.\n\n"
+            "User: i have a green bike, what lock fits it?\n\n"
+            "User: I want you to find boots under 90. Please help me pick")
+        self.assertEqual(said.clauses, ["I live in Porto and I work as a nurse",
+                                        "i have a green bike"])
+        source = compact.Source("Porto nurse green bike gardening boots 90")
+        for fact in ("Lives in Porto", "Works as a nurse", "Owns a green bike"):
+            self.assertEqual(compact.screen_fact(fact, source, said), (fact, None))
+        for fact in ("Likes gardening", "Wants boots under 90"):
+            self.assertIsNone(compact.screen_fact(fact, source, said)[0], fact)
+        ro = compact.SelfStatements("User: sunt din Sibiu și am o pisică. Unde mă duc?")
+        self.assertEqual(ro.clauses, ["sunt din Sibiu și am o pisică"])
+        self.assertIsNone(ro.problem("Has a cat"))          # translated: words not checked
+        self.assertIsNotNone(ro.problem("Lives in Brasov"))
+        self.assertEqual(compact.SelfStatements("User: show me boots\n\nAssistant: I like boots")
+                         .problem("Likes boots"), "the user said nothing about themselves")
+
     def test_romanian_chat_facts_are_kept_but_invented_names_are_not(self):
         def behaviour(kind, user, index, mock):
             if kind == "extract":

@@ -154,6 +154,7 @@ Worth keeping:
 - important events in the user's life
 
 Not worth keeping:
+- Only facts the user states about themselves. Never guess them from what the user asked, searched for or showed in a photo: asking about a place does not mean they live there, looking for a product does not mean they own or like it, and a photo shows only what is in it.
 - questions the user asked and one-off tasks
 - anything the assistant said, general knowledge, web search results
 - passwords, PINs, card or account numbers
@@ -215,6 +216,7 @@ FACTS are only about the user:
 - projects, goals and plans the user is working on
 - important events in the user's life
 Not FACTS: questions and one-off tasks (they go in SUMMARY), what the assistant said, general knowledge, web search results, messages that start with "remember" or "forget".
+FACTS are only what the user states about themselves. Never guess them from what the user asked, searched for or showed in a photo: asking about a place does not mean they live there, looking for a product does not mean they own or like it.
 Never write passwords, PINs, card or account numbers anywhere.
 
 Write TITLE, SUMMARY and FACTS in {language}. Each fact is a short note of at most 15 words, for example "- Has a cat called Miso" or "- Is learning Japanese for a trip in May". At most {max_facts} facts."""
@@ -466,6 +468,68 @@ class Source(object):
         words = set(content_words(fact))
         if self.english and words and not (words & self.vocab):
             return "none of its words are in the source"
+        return None
+
+
+# Words a person uses when they say something about themselves. "me" is left
+# out on purpose: "tell me", "show me", "help me" are requests, not facts.
+SELF_EN = (r"i|i['\u2019](?:m|ve|d|ll)|im|ive|my|mine|myself|"
+           r"we|we['\u2019](?:re|ve)|our|ours|ourselves")
+SELF_RO = (r"eu|sunt|am|meu|mea|mei|mele|m[aă]|[iî]mi|noi|nostru|noastr[aă]|"
+           r"no[sș]tri|noastre")
+SELF_EN_RE = re.compile(r"(?<![\w'\u2019])(?:" + SELF_EN + r")(?![\w'\u2019])", re.I)
+SELF_ANY_RE = re.compile(r"(?<![\w'\u2019])(?:" + SELF_EN + "|" + SELF_RO +
+                         r")(?![\w'\u2019])", re.I)
+# A first-person clause that is really a request to the assistant.
+SELF_REQUEST_RE = re.compile(
+    r"\b(?:can|could|would|will)\s+you\b|\bplease\b|\bhelp\s+me\b|"
+    r"\bi(?:['\u2019]d|\s+would)?\s+(?:want|need|like)\s+(?:you|u)\b|"
+    r"\bi(?:['\u2019]d|\s+would)?\s+(?:want|need|like)\s+to\s+"
+    r"(?:know|see|find|get|search|look|check|ask|compare|read|hear)\b", re.I)
+SPEAKER_RE = re.compile(r"^(User|Assistant)(?: \(continued\))?: ", re.M)
+
+
+def user_text(chunk):
+    """Only what the user wrote in a rendered chunk, without the labels."""
+    out, speaker, pos = [], None, 0
+    for m in SPEAKER_RE.finditer(chunk):
+        if speaker == "User":
+            out.append(chunk[pos:m.start()])
+        speaker, pos = m.group(1), m.end()
+    if speaker == "User":
+        out.append(chunk[pos:])
+    return "\n".join(part.strip() for part in out if part.strip())
+
+
+class SelfStatements(object):
+    """What the user said about themselves in one chunk.
+
+    A fact must come from one of these clauses: a statement (not a question,
+    not a request) that uses "I", "my", "we" (or the Romanian forms). Asking
+    about a place, searching for a product or sending a photo says nothing
+    about the user, so a fact drawn from that is dropped."""
+
+    def __init__(self, chunk):
+        said = []
+        for m in re.finditer(r"[^,;.!?\n]+([,;.!?\n]|$)", user_text(chunk)):
+            clause = m.group(0)
+            if clause.rstrip().endswith("?"):
+                continue
+            if not SELF_ANY_RE.search(clause) or SELF_REQUEST_RE.search(clause):
+                continue
+            said.append(clause.strip(" ,;.!\n"))
+        self.clauses = said
+        text = " ".join(said)
+        self.source = Source(text) if said else None
+        if self.source is not None and not SELF_EN_RE.search(text):
+            self.source.english = False   # Romanian: the fact is a translation
+
+    def problem(self, fact):
+        if self.source is None:
+            return "the user said nothing about themselves"
+        problem = self.source.problem(fact)
+        if problem:
+            return problem.replace("the source", "what the user said about themselves")
         return None
 
 
@@ -1188,8 +1252,11 @@ def screen_topic(raw, source):
     return t
 
 
-def screen_fact(raw, source):
-    """Return (fact, None) or (None, reason it was dropped)."""
+def screen_fact(raw, source, said=None):
+    """Return (fact, None) or (None, reason it was dropped).
+
+    said, a SelfStatements, limits facts to what the user said about
+    themselves."""
     fact = tidy_fact(raw)
     if not fact or not WORDCHAR_RE.search(fact):
         return None, "empty"
@@ -1204,6 +1271,10 @@ def screen_fact(raw, source):
     problem = source.problem(fact)
     if problem:
         return None, "not supported by the chat: " + problem
+    if said is not None:
+        problem = said.problem(fact)
+        if problem:
+            return None, "not something the user said: " + problem
     return fact, None
 
 
@@ -1268,8 +1339,9 @@ class Extractor(object):
                 continue
             self.pieces += 1
             source = Source(chunk)
+            said = SelfStatements(chunk)
             for item in raw.facts:
-                fact, why = screen_fact(item, source)
+                fact, why = screen_fact(item, source, said)
                 if fact:
                     facts.append(Fact(transcript.date, fact, index))
                     material.facts.append(fact)
