@@ -156,6 +156,7 @@ cauta cautati cauti caută găsește gaseste gasesti găsește-mi gaseste-mi cau
 arată-mi arata-mi spune-mi spune zi te rog pe net internet online pentru mine mi imi îmi vreau
 vrea as aș poti poți niste niște astea acestea aceste ăstea asta ăsta acesta aceasta astia aștia
 despre informatii informații ceva am văzut vazut aici acolo
+ok okay okey oke hmm hm um uh alright yeah yep bine deci pai păi aha mersi
 """.split())
 
 INTENT_WORDS = set("""
@@ -589,15 +590,34 @@ def is_deictic(text):
     return any(fold(w) in DEICTIC for w in re.findall(r"[\w\u00c0-\u024f]+", text or "", re.U))
 
 
+# A follow-up that leans on the conversation without a pronoun opens with a continuation word,
+# maybe after an "ok"/"thanks": "ok and on the second-hand market?", "what about used ones?",
+# "și pe eMAG?", "dar second hand?". Matched on fold()ed text, so "și" and "si" are the same.
+_LEAD_INTERJ = (r"(?:ok(?:ay|ey|e)?|k|hm+|um+|uh+|ah+|oh+|well|so|alright|right|yeah|yep|yes|no|nope|"
+                r"nice|cool|great|thanks|thank\s+you|thx|bine|deci|pai|aha|mersi|super|perfect)")
+_LEAD_CONT = (r"(?:and|also|but|or|what\s+about|how\s+about|same\s+(?:for|with|but|in|on)|"
+              r"si|dar|iar|sau|ce\s+zici\s+de|cum\s+ramane\s+cu)")
+_CONTINUATION_RE = re.compile(r"^[\W_]*(?:%s\b[\W_]*)*%s\b" % (_LEAD_INTERJ, _LEAD_CONT), re.U)
+
+
+def is_continuation(text):
+    """True when the message opens like a follow-up ("and ...", "ok, what about ...")."""
+    return bool(_CONTINUATION_RE.match(fold(text or "")))
+
+
+def leans_on_history(text):
+    return is_deictic(text) or is_continuation(text)
+
+
 def fallback_queries(text, history=None, item=""):
     """Pure-code queries: the request without filler (+ the photo item from a plan) + words
-    from the recent conversation when the request leans on it ("these", "it")."""
+    from the recent conversation when the request leans on it ("these", "it", "and ...")."""
     words = strip_filler(text)
     base = list(strip_filler(item)) if item else []
     for w in words:
         if fold(w) not in set(fold(b) for b in base):
             base.append(w)
-    if history and (is_deictic(text) or len(words) < 3):
+    if history and (leans_on_history(text) or len(words) < 3):
         have = set(fold(w) for w in base)
         for w in context_words(history):
             if fold(w) not in have:
@@ -624,7 +644,7 @@ def needs_model_plan(text, photo, history=None):
     if photo:
         return True
     content = strip_filler(text)
-    if history and (is_deictic(text) or len(content) < 2):
+    if history and (leans_on_history(text) or len(content) < 2):
         return True
     return len((text or "").split()) > 25
 

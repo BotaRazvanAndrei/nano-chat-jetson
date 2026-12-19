@@ -463,6 +463,33 @@ class TestQueriesAndIntent(unittest.TestCase):
         qs = research.fallback_queries("history of the Eiffel Tower construction", ["Atomic Redster G9"])
         self.assertNotIn("Atomic", " ".join(qs))
 
+    def test_follow_up_without_pronoun(self):
+        # "ok and on the ... market?" after a price chat: "ok" is not a search word, and the
+        # leading "and" makes it lean on the conversation like "these" / "it" do
+        hist = ["how much is the Jetson Orin NX 16GB board?",
+                "The NVIDIA Jetson Orin NX 16GB module sells for about 600 dollars new."]
+        for text in ("ok and on the second hand market?", "okay, and what about the used market?",
+                     "Thanks! And refurbished?", "hmm, what about used units on ebay?",
+                     u"și pe piața second hand?", u"bine, dar folosite?", "si pe olx?"):
+            self.assertTrue(research.is_continuation(text), text)
+            self.assertTrue(research.needs_model_plan(text, False, hist), text)
+            q = research.fallback_queries(text, hist)[0]
+            self.assertIn("NX", q, text)
+            self.assertNotIn("ok", research.tokens(q), text)
+        self.assertEqual(research.strip_filler("ok and on the second hand market?"),
+                         ["second", "hand", "market"])
+        # without a conversation there is nothing to lean on
+        self.assertFalse(research.needs_model_plan("and on the second hand market in Germany", False, None))
+
+    def test_not_a_continuation(self):
+        for text in ("android phones under 300 euro", "oracle database licence price",
+                     "ok what is the population of Romania", "so what is the capital of France",
+                     "Samsung TV price", "plus size winter jackets", "silicon valley bank history",
+                     "darts world championship", "history of the Eiffel Tower construction"):
+            self.assertFalse(research.is_continuation(text), text)
+        qs = research.fallback_queries("android phones under 300 euro", ["Atomic Redster G9 skis"])
+        self.assertNotIn("Atomic", " ".join(qs))
+
     def test_needs_model_plan(self):
         self.assertTrue(research.needs_model_plan("find these", True))
         self.assertTrue(research.needs_model_plan("where can I buy them?", False, ["Atomic G9 skis"]))

@@ -10,8 +10,9 @@ and that message is answered with what Nano finds on the web. The code is in
    - Most of the time plain code does this: it drops filler words ("can you tell me…") and
      adds a few words from the last turns of the chat.
    - The model writes the plan only when code can't: when you send a photo ("where can I
-     buy these?"), when you point back at something ("how much does it cost?") or when the
-     message is long and chatty. That is one short model call that returns one line of JSON
+     buy these?"), when you point back at something ("how much does it cost?"), when a
+     follow-up opens with "and", "what about", "și", "dar" ("ok, and second hand?") or when
+     the message is long and chatty. That is one short model call that returns one line of JSON
      (`{"item": …, "queries": […], "shop": …}`). A broken reply is repaired or replaced by
      the code plan, never shown to you.
 2. **Search.** The queries go to DuckDuckGo in parallel. If DuckDuckGo refuses (it limits
